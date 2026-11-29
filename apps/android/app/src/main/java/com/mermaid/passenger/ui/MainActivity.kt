@@ -28,20 +28,40 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import com.mermaid.passenger.data.Cmd
 import com.mermaid.passenger.data.Prefs
@@ -58,25 +78,13 @@ enum class Screen { WELCOME, PERMS, REGISTER, PROFILE_ONB, HOME, REGISTER_AGAIN,
 class MainActivity : ComponentActivity() {
     /** 화면이 다시 보일 때마다 증가 → 권한 상태 다시 읽기 */
     private val resumeTick = mutableIntStateOf(0)
-    /** 멀미 점수 알림을 눌러 들어올 때마다 증가 → 홈의 "지금 멀미 정도" 카드로 이동 */
-    val symFocus = mutableIntStateOf(0)
     private var assocDone: ((String?, String?) -> Unit)? = null
     private val assocLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { onAssocResult(it) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_SYM, false) == true) symFocus.intValue++
         setContent { MerMaidTheme { AppRoot(this, resumeTick.intValue) } }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_SYM, false)) symFocus.intValue++
-    }
-
-    companion object {
-        const val EXTRA_SYM = "sym"
     }
 
     override fun onResume() {
@@ -185,32 +193,79 @@ object Perms {
     fun missing(c: Context) = listOf(bt(c), notif(c), overlay(c), battery(c), loc(c)).count { !it }
 }
 
+/** 하단 탭 바로 오가는 네 화면 (순서 = 탭 순서) */
+private enum class Tab(val screen: Screen, val label: String, val icon: ImageVector) {
+    HOME(Screen.HOME, "홈", Icons.Filled.Home),
+    DASH(Screen.DASH, "대시보드", Icons.AutoMirrored.Filled.List),
+    DIAG(Screen.DIAG, "RF 진단", Icons.Filled.Build),
+    SETTINGS(Screen.SETTINGS, "설정", Icons.Filled.Settings),
+}
+
 @Composable
 fun AppRoot(act: MainActivity, tick: Int) {
     val settings by Prefs.settings.collectAsState()
     var screen by rememberSaveable { mutableStateOf(if (settings.onboarded) Screen.HOME else Screen.WELCOME) }
-    val sub = screen in setOf(Screen.PROFILE, Screen.SETTINGS, Screen.DIAG, Screen.REGISTER_AGAIN, Screen.DASH)
-    // RF 진단은 홈과 대시보드("전체 보기") 두 곳에서 열 수 있어 돌아갈 곳을 기억한다
-    var diagBack by rememberSaveable { mutableStateOf(Screen.HOME) }
-    val go: (Screen) -> Unit = { next -> if (next == Screen.DIAG) diagBack = if (screen == Screen.DASH) Screen.DASH else Screen.HOME; screen = next }
-    BackHandler(enabled = sub) { screen = if (screen == Screen.DIAG) diagBack else Screen.HOME }
-    val symFocus = act.symFocus.intValue
-    LaunchedEffect(symFocus) { if (symFocus > 0 && settings.onboarded) screen = Screen.HOME }
+    // 프로필·차 등록 같은 하위 화면을 닫으면 들어오기 전 탭으로 돌아간다
+    var lastTab by rememberSaveable { mutableStateOf(Screen.HOME) }
+    val tab = Tab.entries.firstOrNull { it.screen == screen }
+    val go: (Screen) -> Unit = { next -> if (tab != null) lastTab = screen; screen = next }
+    val sub = screen in setOf(Screen.PROFILE, Screen.REGISTER_AGAIN)
+    // 뒤로: 하위 화면 → 들어온 탭, 홈이 아닌 탭 → 홈, 홈 → 앱 닫기(시스템 기본)
+    BackHandler(enabled = sub || (tab != null && tab != Tab.HOME)) { screen = if (sub) lastTab else Screen.HOME }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        if (tab != null) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = { BottomTabs(tab) { screen = it.screen } },
+            ) { pad ->
+                // 태블릿·가로 화면에서 글줄이 너무 길어지지 않게 가운데에 폭을 제한
+                Box(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.fillMaxHeight().widthIn(max = 720.dp)) {
+                        when (tab) {
+                            Tab.HOME -> HomeScreen(act, tick, go)
+                            Tab.DASH -> DashboardScreen(go)
+                            Tab.DIAG -> DiagnosticsScreen()
+                            Tab.SETTINGS -> SettingsScreen(act, tick, go)
+                        }
+                    }
+                }
+            }
+        } else Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             when (screen) {
                 Screen.WELCOME -> WelcomeScreen { screen = Screen.PERMS }
                 Screen.PERMS -> PermissionsScreen(act, tick) { screen = Screen.REGISTER }
                 Screen.REGISTER -> RegisterScreen(act, onboarding = true, onDone = { screen = Screen.PROFILE_ONB })
-                Screen.REGISTER_AGAIN -> RegisterScreen(act, onboarding = false, onDone = { act.connectIfReady(); screen = Screen.HOME })
+                Screen.REGISTER_AGAIN -> RegisterScreen(act, onboarding = false, onDone = { act.connectIfReady(); screen = lastTab })
                 Screen.PROFILE_ONB -> ProfileScreen(onboarding = true, onBack = null) { act.finishOnboarding(); screen = Screen.HOME }
-                Screen.PROFILE -> ProfileScreen(onboarding = false, onBack = { screen = Screen.HOME }) { screen = Screen.HOME }
-                Screen.HOME -> HomeScreen(act, tick, symFocus, go)
-                Screen.SETTINGS -> SettingsScreen(act, tick, onBack = { screen = Screen.HOME }, go)
-                Screen.DIAG -> DiagnosticsScreen(onBack = { screen = diagBack })
-                Screen.DASH -> DashboardScreen(onBack = { screen = Screen.HOME }, go)
+                Screen.PROFILE -> ProfileScreen(onboarding = false, onBack = { screen = lastTab }) { screen = lastTab }
+                else -> Unit // 탭 화면은 위에서 그린다
             }
+        }
+    }
+}
+
+/** 화면 아래에 붙는 탭 바. 분할 화면처럼 높이가 낮으면 바를 얇게 하고 아이콘만 보인다 */
+@Composable
+private fun BottomTabs(current: Tab, onPick: (Tab) -> Unit) {
+    val compact = LocalConfiguration.current.screenHeightDp < 480
+    NavigationBar(
+        modifier = if (compact) Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets).height(56.dp) else Modifier,
+        containerColor = MaterialTheme.colorScheme.surface,
+        windowInsets = if (compact) WindowInsets(0) else NavigationBarDefaults.windowInsets,
+    ) {
+        Tab.entries.forEach { t ->
+            NavigationBarItem(
+                selected = t == current,
+                onClick = { if (t != current) onPick(t) },
+                icon = { Icon(t.icon, contentDescription = t.label) },
+                // 낮은 화면에서는 아이콘만 (이름은 contentDescription으로 읽힌다)
+                label = if (compact) null else ({ Text(t.label) }),
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MM.Brand, selectedTextColor = MM.Brand, indicatorColor = MM.Brand.copy(alpha = 0.12f),
+                ),
+            )
         }
     }
 }
