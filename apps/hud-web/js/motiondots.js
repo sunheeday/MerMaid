@@ -22,6 +22,9 @@ export class MotionDots {
 
   setOn(on) { this.on = !!on; }
 
+  /** 점을 그리지 않을 자리 (캔버스 CSS px, {x, y, w, h}) 또는 null. 그 위에 다른 표시가 있을 때 (예: 송풍 표시) */
+  setAvoid(rect) { this.avoid = rect || null; }
+
   /** MOT 한 개 (m/s²) */
   feed(m) {
     const ax = m.pax != null ? 0.7 * m.ax + 0.3 * m.pax : m.ax;
@@ -52,7 +55,16 @@ export class MotionDots {
     const r = Math.max(3, Math.min(W, H) * 0.012), pad = r * 2.4 + maxOff, gap = (H - pad * 2) / (rows - 1);
     g.fillStyle = `rgba(${color},${0.78 * this.alpha})`;
     g.shadowColor = `rgba(${color},${0.5 * this.alpha})`; g.shadowBlur = r * 1.6;
-    const dot = (x, y) => { g.beginPath(); g.arc(x + dx, y + dy, r, 0, Math.PI * 2); g.fill(); };
+    // 비켜 그릴 자리 (송풍 표시 등): 지금 그려질 위치가 그 사각형과 겹치는 점만 빼고 나머지는 그대로 그림
+    // CSS px → 캔버스 px: 화면 맞춤(transform) 때문에 dpr과 다를 수 있어 실제 비율을 쓴다
+    const sx = W / (c.offsetWidth || W), sy = H / (c.offsetHeight || H);
+    const av = this.avoid && { x0: this.avoid.x * sx - r, y0: this.avoid.y * sy - r,
+      x1: (this.avoid.x + this.avoid.w) * sx + r, y1: (this.avoid.y + this.avoid.h) * sy + r };
+    const dot = (x, y) => {
+      const px = x + dx, py = y + dy;
+      if (av && px >= av.x0 && px <= av.x1 && py >= av.y0 && py <= av.y1) return;
+      g.beginPath(); g.arc(px, py, r, 0, Math.PI * 2); g.fill();
+    };
     for (let ci = 0; ci < cols; ci++) {
       const off = pad + ci * r * 4.2;
       for (let ri = 0; ri < rows; ri++) {

@@ -60,6 +60,8 @@
         <div class="media-view" id="mediaView">
           <div class="scenery" aria-hidden="true"><div class="sun"></div><div class="hill h1"></div><div class="hill h2"></div><div class="road"></div></div>
           <canvas class="dots" id="dots"></canvas>
+          <!-- 송풍(Tier 1) 표시: 오른쪽 칸의 송풍 아이콘과 같은 모양·움직임. 왼쪽 위 모서리 (그 자리의 가장자리 점은 비켜 그림) -->
+          <div class="airfx" id="airfx" data-on="false" aria-hidden="true"><svg viewBox="0 0 40 40"><g class="blades"><path d="M20 20c0-8 2-14 7-14s3 8-7 14Zm0 0c8 0 14 2 14 7s-8 3-14-7Zm0 0c0 8-2 14-7 14s-3-8 7-14Zm0 0c-8 0-14-2-14-7s8-3 14 7Z" fill="currentColor"/></g><circle cx="20" cy="20" r="3" fill="var(--surface)"/></svg><span>송풍 작동 중</span></div>
           <div class="media-meta">
             <span class="live">재생 중</span>
             <b>해질녘 해안도로 드라이브</b>
@@ -73,12 +75,18 @@
       <section class="panel motion">
         <p class="eyebrow">방향 전환 <small>깜빡이 · TURN</small></p>
         <div class="turn" id="turn" data-dir="off" aria-live="polite">
-          <svg viewBox="-100 -100 200 200" aria-hidden="true">
-            <circle r="92" class="ring"/>
-            <path class="arrow" id="turnL" d="M-14 -34 L-76 0 L-14 34 L-14 14 L-2 14 L-2 -14 L-14 -14 Z"/>
-            <path class="arrow" id="turnR" d="M14 -34 L76 0 L14 34 L14 14 L2 14 L2 -14 L14 -14 Z"/>
+          <div class="tell" aria-hidden="true">
+            <svg class="tl" viewBox="0 0 40 32"><path d="M2 16 L20 2 V10 H38 V22 H20 V30 Z"/></svg>
+            <svg class="tr" viewBox="0 0 40 32"><path d="M38 16 L20 2 V10 H2 V22 H20 V30 Z"/></svg>
+          </div>
+          <svg class="nav" viewBox="0 0 200 150" aria-hidden="true">
+            <g class="road"><path d="M70 150 L84 6 M130 150 L116 6"/></g>
+            <g class="way way-s"><path class="shaft" d="M100 142 V58"/><path class="head" d="M100 20 L126 60 H74 Z"/></g>
+            <g class="way way-r"><path class="shaft" d="M92 142 V100 Q92 70 122 70 H128"/><path class="head" d="M168 70 L128 44 V96 Z"/></g>
+            <g class="way way-l"><path class="shaft" d="M108 142 V100 Q108 70 78 70 H72"/><path class="head" d="M32 70 L72 44 V96 Z"/></g>
           </svg>
           <b id="turnText">직진</b>
+          <small id="turnSub">깜빡이 꺼짐</small>
         </div>
         <div class="readout num">
           <div><small>전후 ax</small><b id="vAx">0.00</b></div>

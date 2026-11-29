@@ -15,6 +15,11 @@ export const HB_PERIOD_MS = 1000;    // M07 양방향 1초
 export const LINK_TIMEOUT_MS = 5000; // 5초 무수신 → 끊김
 export const MOT_STALE_MS = 500;     // MOT(10 Hz)가 0.5초 안 오면 0으로
 
+// 깜빡이(M11 TURN)를 방향 전환 예측으로: 켜진 쪽으로 곧 좌우 가속이 온다고 보고 쓰는 값 (m/s², ay + = 왼쪽)
+// 앰비언트 빛·가장자리 점이 실제로 꺾기 전에 그쪽으로 먼저 움직인다. 꺼져 있으면 null
+export const TURN_AY = 2.0;
+export const turnAy = (dir) => (dir === 'L' ? TURN_AY : dir === 'R' ? -TURN_AY : null);
+
 // 고정 기기 ID (PROTOCOL.md §4)
 export const DEV = { airflow: 'airflow-01', display: 'display-01', hud: 'hud-01' };
 export const TIER = { airflow: 1, display: 2, phone: 3 };

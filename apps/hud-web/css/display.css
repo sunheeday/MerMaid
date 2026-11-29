@@ -64,6 +64,13 @@ html, body { overflow: hidden; background: #000; }
   linear-gradient(180deg, #2c1d27, #160e13); animation: roadmove 1.2s linear infinite; }
 @keyframes roadmove { to { background-position: center 100%, 0 0; } }
 .dots { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; }
+/* 송풍 표시 (Tier 1): 오른쪽 칸 .fan과 같은 아이콘·크기·회전. 미디어 화면 왼쪽 위 모서리 */
+.airfx { position: absolute; left: 14px; top: 12px; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 6px;
+  border-radius: 999px; background: rgba(15, 13, 14, 0.45); color: var(--t1); font-size: 14px; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+.airfx[data-on="true"] { opacity: 1; }
+.airfx svg { width: 28px; height: 28px; }
+.airfx .blades { animation: spin 0.7s linear infinite; transform-origin: 20px 20px; }
+@media (prefers-reduced-motion: reduce) { .airfx .blades { animation: none; } }
 .media-meta { position: absolute; left: 28px; bottom: 34px; display: grid; gap: 4px; z-index: 3; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5); }
 .media-meta b { font-size: 26px; }
 .media-meta small { color: rgba(246, 243, 240, 0.75); font-size: 15px; }
@@ -74,16 +81,26 @@ html, body { overflow: hidden; background: #000; }
 /* 움직임 */
 .motion { display: grid; grid-template-columns: 210px 1fr; grid-template-rows: auto 210px 1fr; column-gap: 20px; }
 .motion .eyebrow { grid-column: 1 / -1; }
-.turn { position: relative; width: 210px; height: 210px; }
-.turn svg { width: 210px; height: 210px; }
-.turn b { position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; font-size: 15px; font-weight: 600; color: var(--faint); }
-.ring { fill: none; stroke: var(--line-2); }
-/* 깜빡이: 꺼진 쪽은 희미한 윤곽, 켜진 쪽은 호박색으로 0.7초 간격 깜빡임 (실제 차 깜빡이와 비슷한 빠르기) */
-.arrow { fill: none; stroke: var(--line-2); stroke-width: 3; stroke-linejoin: round; }
-.turn[data-dir="L"] #turnL, .turn[data-dir="R"] #turnR { fill: var(--turn); stroke: var(--turn); animation: blink 0.7s steps(1, end) infinite; filter: drop-shadow(0 0 10px var(--turn)); }
+/* 방향 전환 (M11 TURN): 위 좌우 = 계기판 깜빡이 표시등, 가운데 = 내비게이션처럼 갈 방향, 아래 = 글 */
+.turn { position: relative; width: 210px; height: 210px; display: grid; justify-items: center; align-content: start;
+  border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line); transition: border-color 0.25s, background 0.25s; }
+.turn[data-dir="L"], .turn[data-dir="R"] { border-color: rgba(255, 176, 32, 0.45); background: rgba(255, 176, 32, 0.07); }
+.tell { position: absolute; inset: 12px 12px auto; display: flex; justify-content: space-between; pointer-events: none; }
+.tell svg { width: 30px; height: 24px; fill: var(--line-2); transition: fill 0.15s; }
+.turn[data-dir="L"] .tl, .turn[data-dir="R"] .tr { fill: var(--turn); animation: blink 0.8s steps(1, end) infinite; filter: drop-shadow(0 0 8px var(--turn)); }
+.nav { width: 150px; height: 112px; margin-top: 30px; }
+.road path { stroke: var(--line); stroke-width: 2; stroke-dasharray: 6 8; fill: none; }
+.way { opacity: 0; transition: opacity 0.2s; }
+.way .shaft { fill: none; stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; }
+.way-s .shaft { stroke: var(--line-2); } .way-s .head { fill: var(--line-2); }
+.way-r .shaft, .way-l .shaft { stroke: var(--turn); } .way-r .head, .way-l .head { fill: var(--turn); }
+.turn[data-dir="off"] .way-s, .turn[data-dir="R"] .way-r, .turn[data-dir="L"] .way-l { opacity: 1; }
+.turn[data-dir="R"] .way-r, .turn[data-dir="L"] .way-l { filter: drop-shadow(0 0 10px rgba(255, 176, 32, 0.55)); }
+.turn b { margin-top: 6px; font-size: 20px; font-weight: 700; color: var(--muted); letter-spacing: -0.01em; }
+.turn small { font-size: 12px; color: var(--faint); margin-top: 2px; }
 .turn[data-dir="L"] b, .turn[data-dir="R"] b { color: var(--turn); }
-@keyframes blink { 50% { opacity: 0.15; } }
-@media (prefers-reduced-motion: reduce) { .turn #turnL, .turn #turnR { animation: none !important; } }
+@keyframes blink { 50% { opacity: 0.12; } }
+@media (prefers-reduced-motion: reduce) { .tell svg { animation: none !important; } }
 .readout { display: grid; align-content: center; gap: 14px; }
 .readout div { display: grid; }
 .readout small { color: var(--muted); font-size: 13px; }

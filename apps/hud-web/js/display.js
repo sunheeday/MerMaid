@@ -1,7 +1,7 @@
 // 차량 디스플레이 — RF role "hud" (dev "hud-01"). HUD 화면과 한 연결을 공유하고 BroadcastChannel로 HUD 창에 중계.
-// 받는 것: INT tier 1·2, MOT (Tier 2 ON일 때만 스트림), TURN (깜빡이), HB, (로컬 백엔드만) DBG
+// 받는 것: INT tier 1·2, MOT (항상. 숫자·그래프는 항상, 빛·점은 Tier 2 ON일 때만), TURN (깜빡이), HB, (로컬 백엔드만) DBG
 // 보내는 것: HELLO, SCR(on, att=false), OVR(airflow-01 | display-01), HB
-import { DEV, MOT_STALE_MS, msg } from './protocol.js';
+import { DEV, MOT_STALE_MS, msg, turnAy } from './protocol.js';
 import { RFLink, autoConnect, defaultWsUrl } from './rflink.js';
 import { DemoController } from './demo.js';
 import { MotionDots } from './motiondots.js';
@@ -51,10 +51,11 @@ function onMessage(m) {
     relay?.postMessage({ m });
     render();
   } else if (m.t === 'MOT') {
-    S.mot = m; S.lastMot = performance.now(); dots.feed(m);
+    S.mot = m; S.lastMot = performance.now(); dots.feed(withTurn(m));
     relay?.postMessage({ m });
   } else if (m.t === 'TURN') {
     S.turn = m.dir;
+    dots.feed(withTurn(S.mot)); // 다음 MOT를 기다리지 않고 점도 바로 그쪽으로
     relay?.postMessage({ m });
     render();
   } else if (m.t === 'DBG') {
@@ -73,6 +74,12 @@ function onState(state, info) {
   $('bDrop').hidden = info.kind !== 'demo';
   relay?.postMessage({ link: state });
   render();
+}
+
+// 깜빡이가 켜져 있으면 그쪽 좌우 가속을 예측값(pay)으로 넣는다 (점은 실제 70% + 예측 30%)
+function withTurn(m) {
+  const t = turnAy(S.turn);
+  return t == null ? m : { ...m, pax: m.pax ?? m.ax, pay: t };
 }
 
 function safeOff() { S.t1 = false; S.t2 = false; S.turn = 'off'; S.cues = null; S.onSince[DEV.airflow] = S.onSince[DEV.display] = null; ovr.clear(); dots.zero(); }
@@ -116,7 +123,12 @@ function render() {
   const turn = live ? S.turn : 'off';
   $('turn').dataset.dir = turn;
   $('turnText').textContent = { L: '좌회전 예정', R: '우회전 예정', off: '직진' }[turn];
+  $('turnSub').textContent = !live ? '연결 안 됨' : { L: '왼쪽 깜빡이 켜짐', R: '오른쪽 깜빡이 켜짐', off: '깜빡이 꺼짐' }[turn];
   $('vTurn').textContent = { L: '좌회전', R: '우회전', off: '—' }[turn];
+  // 미디어 화면 왼쪽 위 송풍 표시. 켜져 있는 동안 그 자리의 가장자리 점은 비켜 그림 (겹치지 않게)
+  const air = live && S.t1 && S.screen, af = $('airfx');
+  af.dataset.on = air;
+  dots.setAvoid?.(air ? { x: af.offsetLeft, y: af.offsetTop, w: af.offsetWidth, h: af.offsetHeight } : null);
   $('fan').dataset.on = S.t1; $('fanText').textContent = !live ? '송풍 —' : S.t1 ? '송풍 작동 중' : '송풍 대기';
   dots.setOn(S.t2 && live);
   $('safe').hidden = !(S.link === 'lost' || (S.link === 'closed' && S.everConnected));
@@ -140,8 +152,8 @@ function frame(now) {
   if (now - S.lastMot > MOT_STALE_MS) S.mot = { ax: 0, ay: 0, pax: null, pay: null };
   const { ax, ay, pay } = S.mot;
   const on = S.t2 && S.link === 'connected';
-  // glow: 예측값이 있으면 그쪽을 먼저 (빛이 차보다 먼저 움직임). ay + = 왼쪽
-  const lead = pay ?? ay;
+  // glow: 깜빡이(TURN)가 켜져 있으면 그쪽, 아니면 예측값, 없으면 실제 ay (빛이 차보다 먼저 움직임). ay + = 왼쪽
+  const lead = turnAy(S.turn) ?? pay ?? ay;
   $('glowL').style.opacity = on ? clamp(lead / 2.2, 0, 1) * 0.95 : 0;
   $('glowR').style.opacity = on ? clamp(-lead / 2.2, 0, 1) * 0.95 : 0;
   $('vAx').textContent = ax.toFixed(2); $('vAy').textContent = ay.toFixed(2);

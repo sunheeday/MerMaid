@@ -1,6 +1,6 @@
 // HUD — 가속 방향 앰비언트 큐 (Tier 2, display-01)와 깜빡이 화살표 (M11 TURN). 도로에 정합할 필요 없는 방향 표시만.
 // 연결: 같은 브라우저에 차량 디스플레이 창이 있으면 그 연결을 따름(중계), 없으면 직접 role "hud"로 연결.
-import { DEV, MOT_STALE_MS, msg } from './protocol.js';
+import { DEV, MOT_STALE_MS, msg, turnAy } from './protocol.js';
 import { RFLink, autoConnect, defaultWsUrl } from './rflink.js';
 import { DemoController } from './demo.js';
 import { $, HUD_CHANNEL, linkLabel } from './common.js';
@@ -72,9 +72,9 @@ function frame(now) {
   if (now - S.lastMot > MOT_STALE_MS) S.mot = { ax: 0, ay: 0, pax: null, pay: null };
   const on = S.t2 && S.link === 'connected' && S.screen;
   alpha +=((on ? 1 : 0) - alpha) * (1 - Math.exp(-dt * 6));
-  // 예측값이 있으면 그쪽으로 먼저 (빛이 차보다 먼저 움직임). ay + = 왼쪽 가속 → 화면 왼쪽
+  // 깜빡이(TURN)가 켜져 있으면 그쪽으로, 아니면 예측값, 없으면 실제 가속 (빛이 차보다 먼저 움직임). ay + = 왼쪽 가속 → 화면 왼쪽
   const { ax, ay, pax, pay } = S.mot;
-  const ly = pay ?? ay, lx = pax ?? ax;
+  const ly = turnAy(S.turn) ?? pay ?? ay, lx = pax ?? ax;
   const k = 1 - Math.exp(-dt * 5);
   px += (clamp(-ly / 2.5, -1, 1) - px) * k; py += (clamp(lx / 2, -1, 1) - py) * k;
   draw();
@@ -121,17 +121,22 @@ function draw() {
 }
 requestAnimationFrame(frame);
 
-// 깜빡이 (M11 TURN): 켜진 쪽 위에 호박색 화살표가 0.7초 간격으로 깜빡임. Tier 2와 상관없이, 연결·화면이 켜져 있을 때만
+// 깜빡이 (M11 TURN): 켜진 쪽 가장자리에 갈매기표 3개가 안쪽 → 바깥쪽으로 차례로 켜짐 (순차 점등 깜빡이처럼, 0.9초 주기).
+// Tier 2와 상관없이, 연결·화면이 켜져 있을 때만
 function drawTurn(W, H) {
   if (S.turn === 'off' || S.link !== 'connected' || !S.screen) return;
-  if (Math.floor(performance.now() / 350) % 2) return; // 0.35초 켜짐 · 0.35초 꺼짐
-  const dir = S.turn === 'R' ? 1 : -1, s = Math.min(W, H) * 0.11 * opt.gain;
-  const cx = W / 2 + dir * W * 0.3, cy = H * 0.3;
-  g.save(); g.translate(cx, cy); g.scale(dir, 1);
-  g.fillStyle = `rgba(255,176,32,${0.95 * opt.bright})`; g.shadowColor = 'rgba(255,176,32,0.8)'; g.shadowBlur = s * 0.5;
-  g.beginPath(); // 오른쪽을 가리키는 화살표 (dir = -1이면 좌우 뒤집힘)
-  g.moveTo(-s, -s * 0.35); g.lineTo(0, -s * 0.35); g.lineTo(0, -s * 0.8); g.lineTo(s, 0);
-  g.lineTo(0, s * 0.8); g.lineTo(0, s * 0.35); g.lineTo(-s, s * 0.35); g.closePath(); g.fill();
+  const dir = S.turn === 'R' ? 1 : -1, s = Math.min(W, H) * 0.075 * opt.gain;
+  const phase = (performance.now() % 900) / 900;        // 0~1
+  const lit = phase < 0.75 ? Math.floor(phase / 0.25) + 1 : 0; // 1, 2, 3개 켜짐 → 잠깐 모두 꺼짐
+  const cy = H * 0.3, x0 = W / 2 + dir * W * 0.18, gap = s * 1.25;
+  g.save();
+  g.lineWidth = s * 0.42; g.lineCap = 'round'; g.lineJoin = 'round';
+  for (let i = 0; i < 3; i++) {
+    const on = i < lit, x = x0 + dir * i * gap;
+    g.strokeStyle = on ? `rgba(255,176,32,${0.95 * opt.bright})` : `rgba(255,176,32,${0.12 * opt.bright})`;
+    g.shadowColor = on ? 'rgba(255,176,32,0.85)' : 'transparent'; g.shadowBlur = on ? s * 0.8 : 0;
+    g.beginPath(); g.moveTo(x - dir * s * 0.45, cy - s); g.lineTo(x + dir * s * 0.45, cy); g.lineTo(x - dir * s * 0.45, cy + s); g.stroke();
+  }
   g.restore();
 }
 
