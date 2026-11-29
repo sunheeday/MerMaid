@@ -211,3 +211,18 @@ sh /data/home/qnxuser/mermaid/rf-log/controller/bringup/start.sh 120   # 120분.
 
 **Pi에서 아직 확인하지 않은 것 (2026-11-23 기준, 맥 시험만 통과):** 실제 브리지에서 #16 재현·해결, QNX에서 P6 → P2 GPS_SPEED 3 ms 제한이
 충분한지(`fail` 수), 실제 폰 GPS 값과 G2 피처, 앱의 RISK 표시.
+
+## 깜빡이 터치 센서 (TTP223B 2개, M11 TURN)
+센서1 = 우회전, 센서2 = 좌회전. 터치할 때마다 그쪽 깜빡이를 켜고 끄며, 반대쪽을 터치하면 그쪽으로 바뀐다. `turn_sig`가 읽어 P6에 보내고 P6이 HUD에 `TURN`을 보낸다 (`protocol/PROTOCOL.md` M11).
+
+| 센서 핀 | 센서1 (우회전) | 센서2 (좌회전) |
+|---|---|---|
+| SIG | 핀 11 (GPIO17) | 핀 13 (GPIO27) |
+| VCC | 핀 17 (3.3 V) | 핀 15 (GPIO22, 출력 HIGH로 3.3 V) |
+| GND | 핀 14 | 핀 20 |
+
+- 3.3 V 핀은 1번(IMU)과 17번뿐이라 센서2 전원은 GPIO22를 출력 HIGH로 켜서 쓴다. 부팅 직후에는 GPIO22가 입력이라 센서2가 꺼져 있다 → `start.sh`(또는 `turn_sig`가 `--no-setup` 없이 뜰 때)가 켠다
+- VCC를 5 V(핀 2·4)에 잇지 않는다. 출력도 5 V가 되어 GPIO가 상한다
+- 손으로 확인 (root): `gpio-bcm2711 set 22 op dh` → `gpio-bcm2711 set 17,27 ip pd` → `gpio-bcm2711 get 17,27`를 누른 채/뗀 채로
+- `start.sh`가 GPIO를 설정하고 `build/turn_sig --no-setup`을 띄운다 (`TURN=0`이면 끔). 출력은 `out/drive_*/turn.out`. `stop.sh`가 함께 내린다
+- 혼자 시험 (root): `build/turn_sig` (핀 설정까지 함). GPIO는 BCM2711 레지스터를 읽기 전용으로 매핑해 읽는다

@@ -5,6 +5,7 @@
 // 보내는 방향 (교착 방지: MsgSend는 회신까지 멈추므로 서로에게 보내는 짝이 없게 한다)
 //   P4 → P5 → P6(받기 스레드)     명령이 내려가는 방향
 //   P2 → P6(받기 스레드)          MOT 10 Hz
+//   turn_sig → P6(받기 스레드)    깜빡이 방향 TURN (바뀔 때 + 1초마다)
 //   P6(UART 스레드) → P5, P4      기기에서 들어온 것
 //   P6(UART 스레드) → P2          GPS 속도 (#18). P2→P6(MOTION)과 짝이지만 P6 쪽 받는 이가 받기 스레드(바로 회신,
 //                                 MsgSend 안 함)라 고리가 닫히지 않는다 (RF_MESSAGES.md §2-2)
@@ -36,6 +37,7 @@ enum RfType : uint16_t {
     OUT_RISK = 0x8045,    // P5 -> P6, M10 RISK를 이 연결에 보낼 것 (#19)
     MOTION = 0x8050,      // P2 -> P6, 100 ms마다 (constants.json mot_period_ms)
     GPS_SPEED = 0x8051,   // P6 -> P2, 폰의 M09 GPS 속도 (1~10 Hz, #18)
+    TURN = 0x8052,        // turn_sig -> P6, 깜빡이(터치 센서) 방향. 바뀔 때 바로 + 1초마다 같은 값 (M11 TURN)
 };
 
 constexpr int kMaxConn = 9;          // 브리지 연결 번호 0~8 (PROTOCOL.md §1)
@@ -179,5 +181,14 @@ struct Motion {
     double pax = 0;  // 경로 예측값. 없으면 NaN → JSON에서 생략
     double pay = 0;
 };
+
+// ---- turn_sig -> P6 ----
+// 깜빡이 방향 (터치 센서 2개: 1 = 우회전, 2 = 좌회전, 터치할 때마다 켜고 끔). P6이 HUD 연결에 M11 TURN 한 줄로
+enum class TurnDir : uint8_t { Off = 0, Left = 1, Right = 2 };
+struct Turn {
+    Hdr h{TURN, 0, 0};
+    TurnDir dir = TurnDir::Off;
+};
+constexpr int64_t kTurnStaleMs = 3000;  // turn_sig에서 이만큼 아무것도 안 오면 P6은 꺼짐으로 본다 (프로세스가 죽은 경우)
 
 }  // namespace mm::msg

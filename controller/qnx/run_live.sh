@@ -12,6 +12,9 @@
 #   ACCEL_CAL=F    가속도 센서 오차 보정 파일 (6면 측정 결과, 기본 없음 = 보정 안 함, DATA_LOGGING.md §4-3)
 #   XSLOPE=1       P2가 ay에서 횡단 경사를 GPS로 빼고 1초 기록을 <out>/p2_xslope.csv에 (기본 꺼짐, FEATURES.md)
 #   XSLOPE_WINDOW=S  그 창 길이 [초] (기본 30)
+#   FAKE_P3=P      모델(P3) 대신 fake_p3가 위험 확률 P를 고정으로 냄 (예: 0.95 → Tier 1 약 10초, Tier 2 약 60초 뒤 켜짐).
+#                  책상 위 시험용: 실제 IMU 가속도가 MOT로 HUD에 가는지 볼 때. build/fake_p3 필요
+#   P6_VERBOSE=1   P6이 HB·MOT 줄까지 p6.out에 씀 (tail -f로 HUD에 가는 MOT·TURN 보기)
 # 시작 순서: P6 → P5 → P7 로거 → P4 → P3 → P2 → P1. LIVE는 센서 오류 뒤 새 주행이 이어질 수 있어서
 # P2~P4를 --once 없이 띄운다. 상태(state/)는 지우지 않는다 (자이로 바이어스, 허용도, 프로필이 이어짐).
 B=${BUILD:-build}
@@ -27,7 +30,8 @@ rf4="--hud"; rf2=""
 if [ "${RF:-1}" != "0" ]; then
     rf4="--rf"; rf2="--motion"
     [ "${HUD:-0}" != "0" ] && rf4="--rf --hud"
-    $B/p6_comm --dev "${SER:-/dev/ser3}" > "$out/p6.out" 2>&1 &
+    p6v=""; [ -n "$P6_VERBOSE" ] && [ "$P6_VERBOSE" != "0" ] && p6v="--verbose"
+    $B/p6_comm --dev "${SER:-/dev/ser3}" $p6v > "$out/p6.out" 2>&1 &
     pids="$pids $!"
     sleep 1
     $B/p5_devmgr --state "$out/state" > "$out/p5.out" 2>&1 &
@@ -42,7 +46,12 @@ fi
 $B/p4_policy --config controller/config --state "$out/state" --log "$out/cycles.csv" $rf4 > "$out/p4.out" 2> "$out/p4.err" &
 pids="$pids $!"
 [ "$rf4" = "--rf" ] && sleep 2  # P6이 기억해 둔 SCR·PROF가 P4에 닿을 때까지
-$B/p3_infer --models "$MODELS" --vehicle-type "$vt" > "$out/p3.out" 2> "$out/p3.err" &
+if [ -n "$FAKE_P3" ]; then
+    echo "P3: fake_p3 (위험 확률 $FAKE_P3 고정, 모델 아님)"
+    $B/fake_p3 --p "$FAKE_P3,$FAKE_P3,$FAKE_P3,$FAKE_P3,$FAKE_P3" > "$out/p3.out" 2> "$out/p3.err" &
+else
+    $B/p3_infer --models "$MODELS" --vehicle-type "$vt" > "$out/p3.out" 2> "$out/p3.err" &
+fi
 pids="$pids $!"
 xs=""; [ -n "$XSLOPE" ] && [ "$XSLOPE" != "0" ] && xs="--xslope --xslope-log $out/p2_xslope.csv"
 [ -n "$xs" ] && [ -n "$XSLOPE_WINDOW" ] && xs="$xs --xslope-window $XSLOPE_WINDOW"

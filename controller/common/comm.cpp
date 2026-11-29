@@ -206,6 +206,8 @@ void Comm::on_device_json(uint8_t conn, const std::string& text, Actions& out) {
             c.role = role == "hud" ? msg::Role::Hud : msg::Role::App;
             c.dev = dev;
             out.emplace_back(make_hello(conn));
+            // 새로 붙은 화면도 지금 깜빡이를 바로 안다 (turn_sig가 한 번이라도 보냈을 때만. 없으면 지금까지와 같음)
+            if (c.role == msg::Role::Hud && turn_rx_ms_ >= 0) send_turn(out, conn);
             return;
         }
 
@@ -330,6 +332,12 @@ Actions Comm::on_tick(int64_t now_ms) {
         // 조금 늦으면 원래 박자를 지키고, 한 주기 넘게 밀리면 몰아서 보내지 않고 지금부터 다시
         if (next_hb_ms_ < 0 || now_ms - next_hb_ms_ >= kHbPeriodMs) next_hb_ms_ = now_ms + kHbPeriodMs;
         else next_hb_ms_ += kHbPeriodMs;
+    }
+    // 깜빡이: turn_sig가 조용하면(죽었거나 멈춤) 켜진 채로 두지 않는다
+    if (turn_ != msg::TurnDir::Off && turn_rx_ms_ >= 0 && now_ms - turn_rx_ms_ >= msg::kTurnStaleMs) {
+        turn_ = msg::TurnDir::Off;
+        log("turn_sig silent 3 s: turn off");
+        send_turn(out);
     }
     for (int i = 0; i < msg::kMaxConn; i++) {
         Conn& c = conn_[i];
@@ -464,6 +472,30 @@ Actions Comm::on_motion(const msg::Motion& m) {
         std::snprintf(buf, sizeof buf, "{\"t\":\"MOT\",\"ax\":%.3f,\"ay\":%.3f}", m.ax, m.ay);
     for (int i = 0; i < msg::kMaxConn; i++)
         if (conn_[i].stream) out.emplace_back(UartLine{std::to_string(i) + "|" + buf});
+    return out;
+}
+
+// ============================================================
+// turn_sig → UART (깜빡이, M11 TURN)
+// ============================================================
+void Comm::send_turn(Actions& out, int only) const {
+    const char* d = turn_ == msg::TurnDir::Left ? "L" : turn_ == msg::TurnDir::Right ? "R" : "off";
+    for (int i = 0; i < msg::kMaxConn; i++)
+        if ((only < 0 || i == only) && conn_[i].registered && conn_[i].role == msg::Role::Hud)
+            out.emplace_back(UartLine{std::to_string(i) + "|{\"t\":\"TURN\",\"dir\":\"" + d + "\"}"});
+}
+
+Actions Comm::on_turn(const msg::Turn& m, int64_t now_ms) {
+    Actions out;
+    if (m.dir != msg::TurnDir::Off && m.dir != msg::TurnDir::Left && m.dir != msg::TurnDir::Right) {
+        log("bad TURN " + std::to_string(static_cast<int>(m.dir)));
+        return out;
+    }
+    turn_rx_ms_ = now_ms;
+    if (m.dir == turn_) return out;  // 1초마다 오는 같은 값은 보내지 않는다
+    turn_ = m.dir;
+    log(std::string("turn ") + (turn_ == msg::TurnDir::Left ? "L" : turn_ == msg::TurnDir::Right ? "R" : "off"));
+    send_turn(out);
     return out;
 }
 

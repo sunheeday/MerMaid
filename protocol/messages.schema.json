@@ -13,7 +13,8 @@
     { "$ref": "#/$defs/HB" },
     { "$ref": "#/$defs/SYM" },
     { "$ref": "#/$defs/GPS" },
-    { "$ref": "#/$defs/RISK" }
+    { "$ref": "#/$defs/RISK" },
+    { "$ref": "#/$defs/TURN" }
   ],
   "$defs": {
     "HELLO": {
@@ -132,6 +133,16 @@
         }
       },
       "required": ["t", "p"],
+      "additionalProperties": false
+    },
+    "TURN": {
+      "description": "M11, controller -> hud, turn signal from the two touch sensors (1 = right, 2 = left, each touch toggles). Sent on change and right after a HUD HELLO. Display only",
+      "type": "object",
+      "properties": {
+        "t": { "const": "TURN" },
+        "dir": { "enum": ["L", "R", "off"] }
+      },
+      "required": ["t", "dir"],
       "additionalProperties": false
     }
   }

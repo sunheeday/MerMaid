@@ -120,6 +120,11 @@ public:
     // 다시 내보낸다 (받기 스레드는 MsgSend 하지 않으므로 표만 바꾼다)
     void on_resync();
     Actions on_motion(const msg::Motion& m);  // 스트림이 켜진 연결마다 MOT 한 줄
+    // turn_sig의 깜빡이 방향. 바뀌면 등록된 HUD 연결마다 M11 TURN 한 줄. HUD가 새로 HELLO하면 지금 값을 바로 보낸다
+    // (turn_sig가 한 번이라도 보낸 뒤에만).
+    // turn_sig에서 msg::kTurnStaleMs 동안 아무것도 안 오면 on_tick이 꺼짐으로 바꿔 보낸다 (fail-safe)
+    Actions on_turn(const msg::Turn& m, int64_t now_ms);
+    msg::TurnDir turn() const { return turn_; }
 
     bool registered(int conn) const { return valid(conn) && conn_[conn].registered; }
     bool streaming(int conn) const { return valid(conn) && conn_[conn].stream; }
@@ -153,6 +158,7 @@ private:
     void reject(int conn, const std::string& reason, const std::string& raw);
     msg::DevHello make_hello(uint8_t conn) const;
     void on_device_json(uint8_t conn, const std::string& text, Actions& out);
+    void send_turn(Actions& out, int only = -1) const;  // 등록된 HUD 연결마다 (only >= 0이면 그 연결만) 지금 TURN
 
     Conn conn_[msg::kMaxConn];
     int64_t next_hb_ms_ = -1;
@@ -164,6 +170,8 @@ private:
     uint64_t hb_seq_ = 0;
     int rejects_ = 0;  // 이번 HB 박자에 남긴 REJECT 수
     uint64_t risk_dropped_ = 0;
+    msg::TurnDir turn_ = msg::TurnDir::Off;
+    int64_t turn_rx_ms_ = -1;  // turn_sig에서 마지막으로 받은 시각 (-1: 받은 적 없음)
     LogFn log_;
     EventFn event_;
     int64_t link_timeout_ms_;

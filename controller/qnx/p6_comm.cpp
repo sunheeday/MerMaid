@@ -7,7 +7,7 @@
 //
 // 스레드 두 개 (교착 방지, docs/controller/RF_MESSAGES.md §2-2):
 //   UART 스레드(main): UART 읽기 → 규칙 → UART 쓰기 / P5·P4에 MsgSend. 100 ms마다 시계(HB, HELLO 5초, 무응답 5초)
-//   받기 스레드: mermaid_p6로 P5(OUT_*)와 P2(MOTION)를 받아 바로 회신 → 규칙 → UART 쓰기. MsgSend 하지 않는다
+//   받기 스레드: mermaid_p6로 P5(OUT_*)와 P2(MOTION), turn_sig(TURN, 깜빡이)를 받아 바로 회신 → 규칙 → UART 쓰기. MsgSend 하지 않는다
 //   GPS (#18): 앱의 M09 GPS는 UART 스레드가 P7(LOG_GPS)과 P2(GPS_SPEED, 3 ms 제한, 실패는 gps_fail로 세기만)에 보낸다.
 //     P2도 P6에 MOTION을 보내지만 P6 쪽 받는 이는 받기 스레드라 고리가 없다 (RF_MESSAGES.md §2-2)
 //   RISK (#19): P5의 OUT_RISK를 받기 스레드가 받아 그 연결에 M10 RISK 한 줄
@@ -187,6 +187,7 @@ union Inbox {
     msg::OutResync out_resync;
     msg::OutRisk out_risk;
     msg::Motion motion;
+    msg::Turn turn;
     _pulse pulse;
     Inbox() {}
 };
@@ -234,6 +235,11 @@ void receive_loop(Shared& sh, ipc::Server& srv) {
             ipc::Server::reply(rcvid);
             std::lock_guard<std::mutex> lk(sh.core_mu);
             acts = sh.core->on_motion(m);
+        } else if (type == msg::TURN) {
+            const msg::Turn m = in.turn;
+            ipc::Server::reply(rcvid);
+            std::lock_guard<std::mutex> lk(sh.core_mu);
+            acts = sh.core->on_turn(m, now_ms());
         } else {
             ipc::Server::error(rcvid, EINVAL);
             continue;

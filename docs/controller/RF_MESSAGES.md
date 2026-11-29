@@ -6,7 +6,7 @@
 > 기기 메시지(JSON)와 UART 프레임은 `protocol/PROTOCOL.md`가 기준. 이 문서는 Pi 안의 P5·P6 메시지를 정한다.
 
 ```
- 앱·HUD ──(A) BLE JSON M00~M10──▶ ESP32 ──(B) UART 줄──▶ P6 ──(C) QNX 메시지──▶ P5 · P4 · P2(GPS 속도) · P7(로그)
+ 앱·HUD ──(A) BLE JSON M00~M11──▶ ESP32 ──(B) UART 줄──▶ P6 ──(C) QNX 메시지──▶ P5 · P4 · P2(GPS 속도) · P7(로그)
                                                            ◀── P2 MOTION, P5 OUT_*
 ```
 
@@ -45,6 +45,7 @@
 | OUT_RESYNC | 0x8044 | P5 → P6 | P5 시작 때 (전달될 때까지 1초마다) | 없음: 등록된 기기를 DEV_HELLO로 다시 알려 달라 | 빈 |
 | OUT_RISK | 0x8045 | P5 → P6 | RISK_FWD마다 | conn, device[64](확인용), p[5] (#19) | 빈 |
 | MOTION | 0x8050 | P2 → P6 | 100 ms | t, ax, ay, pax, pay (없으면 NaN) | 빈 |
+| TURN | 0x8052 | turn_sig → P6(받기 스레드) | 바뀔 때 + 1 s | dir (0 꺼짐, 1 좌, 2 우). 터치 센서 2개 (`qnx/turn_sig.cpp`, 판단 `common/turn.hpp`). 제한 20 ms, 실패는 `fail`로 세기만 | 빈 |
 | GPS_SPEED | 0x8051 | P6(UART 스레드) → P2 | 앱의 M09 GPS마다 (1~10 Hz, 폰마다) | mono_ns(P6이 줄을 받은 때), spd(m/s), acc(m), phone[64] (#18). 제한 3 ms, 실패는 `gps_fail`로 세기만 | 빈 |
 
 CTX_*의 필드는 `Policy`의 함수 인자와 그대로 맞췄다: `on_screen(sender, screen, att)`, `on_override(now, sender, device, on)`, `on_profile(phone, mssq, sens0)`. P4는 받은 값을 그대로 넘기면 된다.
@@ -101,6 +102,7 @@ P1 → P2 → P3 → P4 → P5 → P6(받기 스레드)                TIER_CMD 
 | OUT_STREAM | 스트림 표만 바꿈. 등록 안 된 연결은 켜지 않음 |
 | OUT_RISK | 그 연결이 등록된 **앱**이고 기기 ID가 같으면 `id\|{"t":"RISK","p":[...]}` (소수 2자리, NaN은 0, 0~1로 자름) + 로그 RISK_OUT. 아니면 버리고 `risk_drop`으로 센다 (그 사이 나갔거나 번호에 다른 기기가 붙음. 10초 뒤 다음 값이 온다) (#19) |
 | MOTION | 스트림이 켜진 연결마다 `id\|{"t":"MOT",...}`. ax·ay가 NaN이면 안 보냄, pax·pay는 둘 다 있을 때만 |
+| TURN | 값이 바뀌면 등록된 **HUD** 연결마다 `id\|{"t":"TURN","dir":"L"\|"R"\|"off"}` (같은 값은 다시 안 보냄). HUD가 HELLO하면 그 연결에 지금 값 (turn_sig가 한 번이라도 보냈을 때만). turn_sig가 3초 조용하면 `off` (on_tick) |
 
 숫자 형식: MOT 소수 3자리, PROF mssq 2자리·sens 3자리, RISK 2자리.
 
