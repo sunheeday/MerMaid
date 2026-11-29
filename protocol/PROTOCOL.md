@@ -43,7 +43,7 @@ QNX 컨트롤러, ESP32-S3 브리지, Android 앱, HUD 시뮬레이터가 공유
 |---|---|---|---|
 | M00 | `HELLO` | 기기 → C | 역할(`app` / `hud`), 영구 기기 ID, 프로토콜 버전 |
 | M01 | `INT` | C → 기기 | Tier, ON/OFF |
-| M02 | `MOT` | C → 기기 | 가중 가속도 ax, ay (10 Hz, m/s²). 경로가 있으면 예측값 pax, pay |
+| M02 | `MOT` | C → 기기 | 가중 가속도 ax, ay (10 Hz, m/s²). 경로가 있으면 예측값 pax, pay. HUD는 등록돼 있는 동안 항상, 폰은 Tier 3 ON 동안 |
 | M03 | `SCR` | 기기 → C | 화면 ON/OFF, 응시 (HUD는 화면만, `att`는 항상 false) |
 | M04 | | | 비어 있음 (음성 MISC 보고 제거). 번호를 재사용하지 않음 |
 | M05 | `OVR` | 기기 → C | 대상 기기 ID, 수동 ON/OFF. 보낸 쪽은 연결로 판별 |

@@ -133,7 +133,7 @@ struct OutInt {
 struct OutStream {
     Hdr h{OUT_STREAM, 0, 0};
     uint8_t conn = 0;  // 0~8 또는 kConnAll
-    uint8_t on = 0;    // 폰: Tier 3 ON 동안 / HUD: Tier 2 ON 동안
+    uint8_t on = 0;    // 폰: Tier 3 ON 동안 / HUD: 등록돼 있는 동안 항상
 };
 
 struct OutProf {

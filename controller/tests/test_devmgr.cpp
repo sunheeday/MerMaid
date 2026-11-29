@@ -97,7 +97,7 @@ static void hello_sends_state_and_profile() {
     DevMgr m(fake_profile);
     EXPECT(m.on_hello(hello(0, kA)), "INT 0 1 0", "INT 0 2 0", "INT 0 3 0", "STR 0 0", "PROF 0 20.00 1.30");
     EXPECT(m.on_hello(hello(1, kB)), "INT 1 1 0", "INT 1 2 0", "INT 1 3 0", "STR 1 0");  // 저장된 프로필 없음
-    EXPECT(m.on_hello(hello(2, "hud-01", msg::Role::Hud)), "INT 2 1 0", "INT 2 2 0", "STR 2 0");
+    EXPECT(m.on_hello(hello(2, "hud-01", msg::Role::Hud)), "INT 2 1 0", "INT 2 2 0", "STR 2 1");  // HUD: MOT 항상
     CHECK(m.conn_of(kA) == 0 && m.conn_of(kB) == 1 && m.conn_of("hud-01") == 2, "registry");
 }
 
@@ -109,8 +109,8 @@ static void tier_commands() {
 
     // Tier 1: 모두에게 INT, 스트림 없음
     EXPECT(m.on_tier_cmd(cmd("airflow-01", 1, true)), "INT 0 1 1", "INT 1 1 1", "INT 2 1 1");
-    // Tier 2: 모두에게 INT, HUD만 스트림 (빛 방향)
-    EXPECT(m.on_tier_cmd(cmd("display-01", 2, true)), "INT 0 2 1", "INT 1 2 1", "INT 2 2 1", "STR 2 1");
+    // Tier 2: 모두에게 INT. HUD의 MOT 스트림은 등록 때부터 켜져 있어 바뀌지 않음
+    EXPECT(m.on_tier_cmd(cmd("display-01", 2, true)), "INT 0 2 1", "INT 1 2 1", "INT 2 2 1");
     // Tier 3: 그 폰에만 INT + 스트림
     EXPECT(m.on_tier_cmd(cmd(kB, 3, true)), "INT 1 3 1", "STR 1 1");
     EXPECT(m.on_tier_cmd(cmd(kB, 3, false)), "INT 1 3 0", "STR 1 0");
@@ -171,7 +171,7 @@ static void safety_off() {
     m.on_tier_cmd(cmd(kA, 3, true));
 
     CHECK(m.on_tick(30999).empty() && !m.safe_off(), "29.999 s without DEV_SYNC is fine");
-    EXPECT(m.on_tick(31000), "INT 0 1 0", "INT 0 2 0", "INT 0 3 0", "STR 0 0", "INT 1 1 0", "INT 1 2 0", "STR 1 0");
+    EXPECT(m.on_tick(31000), "INT 0 1 0", "INT 0 2 0", "INT 0 3 0", "STR 0 0", "INT 1 1 0", "INT 1 2 0", "STR 1 1");  // HUD MOT는 안전 OFF에도 유지
     CHECK(m.safe_off() && !m.is_on("airflow-01") && !m.is_on(kA), "everything off");
     CHECK(ev.size() == 1 && ev[0] == "SAFE_OFF {\"no_sync_s\":30,\"conns\":2}", "safe off logged: %s", ev.empty() ? "-" : ev[0].c_str());
     CHECK(m.on_tick(40000).empty(), "safe off only once");
@@ -215,7 +215,7 @@ static void restart_recovers_state() {
            "PROF 0 20.00 1.30");
     CHECK(m.is_on("airflow-01") && !m.is_on("display-01") && m.is_on(kA), "Tier 1 and A's Tier 3 recovered");
     // HUD의 기록이 다르더라도 이미 아는 Tier 1·2는 P5가 기준
-    EXPECT(m.on_hello(hello_seen(1, "hud-01", 0b011, 0b010, msg::Role::Hud)), "INT 1 1 1", "INT 1 2 0", "STR 1 0");
+    EXPECT(m.on_hello(hello_seen(1, "hud-01", 0b011, 0b010, msg::Role::Hud)), "INT 1 1 1", "INT 1 2 0", "STR 1 1");
     // P4가 바꾼 것은 그대로 기준이 된다: B를 OFF로 정한 뒤 B의 기록이 ON이어도 OFF
     m.on_tier_cmd(cmd(kB, 3, false));
     EXPECT(m.on_hello(hello_seen(2, kB, 0b100, 0b100)), "INT 2 1 1", "INT 2 2 0", "INT 2 3 0", "STR 2 0");

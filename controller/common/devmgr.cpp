@@ -49,13 +49,14 @@ bool DevMgr::is_on(const std::string& device) const {
     return it != dots_.end() && it->second;
 }
 
-// 폰: Tier 1·2(표시용)·3 + 점 찍기 스트림 / HUD: Tier 1·2 + 앰비언트 스트림
+// 폰: Tier 1·2(표시용)·3 + 점 찍기 스트림 / HUD: Tier 1·2 + MOT 스트림은 항상 (가속도 표시는 신호 전달이라 Tier와 무관.
+// 앰비언트 빛을 켤지는 HUD가 INT tier 2로 정한다)
 void DevMgr::send_state(uint8_t conn, Outs& out) const {
     const Entry& e = e_[conn];
     push_int(out, conn, 1, airflow_);
     push_int(out, conn, 2, display_);
     if (e.role == msg::Role::Hud) {
-        push_stream(out, conn, display_);
+        push_stream(out, conn, true);
     } else {
         const bool dots = is_on(e.dev);
         push_int(out, conn, 3, dots);
@@ -164,8 +165,7 @@ Outs DevMgr::on_tier_cmd(const msg::TierCmd& m) {
         for (int i = 0; i < msg::kMaxConn; i++) {
             if (!e_[i].used) continue;
             const auto c = static_cast<uint8_t>(i);
-            push_int(out, c, tier, on);
-            if (tier == 2 && e_[i].role == msg::Role::Hud) push_stream(out, c, on);  // 앰비언트 빛 방향 = MOT
+            push_int(out, c, tier, on);  // HUD의 MOT 스트림은 등록 때 켜 두고 Tier 2와 상관없이 둔다
         }
     } else {
         dots_[device] = on;

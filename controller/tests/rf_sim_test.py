@@ -6,7 +6,7 @@
 - QNX 메시지 전달: tests/qnxsim (Unix 소켓). 프로세스 코드는 Pi와 같은 qnx/*.cpp
 - UART(/dev/ser3): 가상 터미널(pty). 이 스크립트가 ESP32 자리에서 줄을 쓰고 읽는다
 - 확인: HB 1초, HELLO 5초 DROP, P5가 늦게 떠도 등록, 프로필 회신, SCR/OVR → P4, Tier 3 + MOT 10 Hz,
-  남의 폰 OVR 거부, HUD 등록과 Tier 2, 기기 5초 무응답 DROP, 재연결 상태 재전송, P4가 죽으면 안전 OFF와 복구,
+  남의 폰 OVR 거부, HUD 등록과 Tier 2 (HUD는 MOT를 항상 받음), 기기 5초 무응답 DROP, 재연결 상태 재전송, P4가 죽으면 안전 OFF와 복구,
   P5만 다시 시작(OUT_RESYNC → 명부·Tier 3 복구), P6만 다시 시작(시작 DROP → 기기 재연결 → 복구),
   P6 시작 전에 이미 붙어 있던 폰(시작 DROP이 안 먹혀 CONNECT 없이 HB만 옴 → 1초 뒤 DROP 다시, 그 연결에 DROP, #16)
 QNX 자체(커널 스케줄링, /dev/ser3 드라이버)는 확인하지 못한다. 그건 Pi에서.
@@ -231,11 +231,12 @@ def main():
         check("phone-x" not in stub.text()[s:], "OVR for another phone never reaches P4")
         check(p6.wait_log(r"OVR target phone-x not allowed", 0, 1), "P6 logs the refusal")
 
-        print("[6] HUD 등록(hud-01로), Tier 2 → 폰·HUD 모두 INT, HUD만 MOT")
+        print("[6] HUD 등록(hud-01로): Tier 2와 상관없이 MOT, Tier 2 → 폰·HUD 모두 INT, 폰은 MOT 없음")
         m = br.mark()
         br.hello(2, "hud", "browser-1234")
         check(br.wait(INT.format(c=2, t=2, on="false"), m, 3) is not None, "HUD gets its state")
         check(p6.wait_log(r"registered as hud-01", 0, 1), "HUD registered as hud-01")
+        check(br.wait(MOT.format(c=2), m, 2) is not None, "HUD gets MOT while Tier 2 is off (acceleration display)")
         m = br.mark()
         br.send('2|{"t":"OVR","dev":"display-01","on":true}')
         check(br.wait(INT.format(c=1, t=2, on="true"), m, 3) is not None, "phone shows Tier 2 on")
@@ -248,6 +249,8 @@ def main():
         m = br.mark()
         br.send('2|{"t":"OVR","dev":"display-01","on":false}')
         check(br.wait(INT.format(c=2, t=2, on="false"), m, 3) is not None, "Tier 2 off")
+        m = br.mark()
+        check(br.wait(MOT.format(c=2), m, 2) is not None, "HUD still gets MOT after Tier 2 off")
 
         print("[7] 폰이 5초 동안 조용하면 DROP, P5 명부에서 빠짐")
         m = br.mark()

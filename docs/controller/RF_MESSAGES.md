@@ -110,7 +110,7 @@ P1 → P2 → P3 → P4 → P5 → P6(받기 스레드)                TIER_CMD 
 
 | 들어온 것 | 처리 |
 |---|---|
-| DEV_HELLO | 명부[conn] = {dev, role}. 같은 dev가 다른 conn에 있으면 옛 것 삭제 (재연결). 현재 상태 재전송: 폰 → Tier 1·2·3 INT (Tier 3 ON이면 스트림 ON) + 저장된 프로필이 있으면 OUT_PROF / HUD → Tier 1·2 INT (Tier 2 ON이면 스트림 ON) |
+| DEV_HELLO | 명부[conn] = {dev, role}. 같은 dev가 다른 conn에 있으면 옛 것 삭제 (재연결). 현재 상태 재전송: 폰 → Tier 1·2·3 INT (Tier 3 ON이면 스트림 ON) + 저장된 프로필이 있으면 OUT_PROF / HUD → Tier 1·2 INT + 스트림 항상 ON (가속도 표시는 Tier와 무관, 안전 OFF 중에도 유지) |
 | DEV_BYE | 명부에서 삭제. ALL이면 명부 전부 삭제 (Tier 기억은 남김) |
 | 시작 | 1초마다 OUT_RESYNC, P6에 전달되면 멈춤. Tier 1·2·3은 '모름'으로 시작 |
 | DEV_HELLO에서 '모름'인 Tier | HELLO에 실린 int_known·int_on으로 되찾음 (P5만 다시 시작했을 때. P4는 바뀐 것이 없으면 명령을 다시 보내지 않으므로). 안전 OFF 중에는 ON을 되살리지 않음. 실린 값이 없으면 OFF. 이미 아는 Tier는 P5가 기준 |
