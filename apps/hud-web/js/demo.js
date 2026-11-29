@@ -10,6 +10,9 @@ const PLAN = [ // [초, 기기, on]
   [14, DEV.airflow, true], [24, DEV.display, true], [34, 'phone', true],
   [70, 'phone', false], [76, DEV.display, false], [82, DEV.airflow, false],
 ];
+// 깜빡이 (M11 TURN, 터치 센서 대역): [시작 초, 끝 초, 방향]. 와인딩 구간의 큰 좌우 가속 직전
+const TURNS = [[18, 26, 'R'], [44, 52, 'L']];
+const turnAt = (s) => (TURNS.find(([a, b]) => s >= a && s < b) || [0, 0, 'off'])[2];
 
 export function motionAt(t) {
   const s = ((t % LOOP_S) + LOOP_S) % LOOP_S;
@@ -63,6 +66,7 @@ export class DemoController {
       link._reg = { role: m.role, dev: m.role === 'hud' ? DEV.hud : m.dev };
       if (m.role === 'app' && this.profiles.has(m.dev)) this._tx(link, this.profiles.get(m.dev));
       this._sendState(link);
+      if (m.role === 'hud') this._tx(link, { t: 'TURN', dir: this.turn || 'off' }); // P6처럼 새 HUD에 지금 값
       return;
     }
     if (!link._reg) return; // HELLO 전 메시지 버림
@@ -86,6 +90,8 @@ export class DemoController {
       }
     }
     this.lastPlan = s;
+    const turn = turnAt(s);
+    if (turn !== this.turn) { this.turn = turn; this.broadcast({ t: 'TURN', dir: turn }, (l) => l._reg.role === 'hud'); }
     const now = motionAt(this.t), ahead = motionAt(this.t + 2);
     const r = (v) => Math.round(v * 1000) / 1000;
     const mot = { t: 'MOT', ax: r(now.ax), ay: r(now.ay), pax: r(ahead.ax), pay: r(ahead.ay) };

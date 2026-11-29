@@ -14,13 +14,25 @@ python -m http.server 8765
 |---|---|---|
 | 데모 (브라우저 단독) | `http://localhost:8765/display.html?demo` | 가짜 컨트롤러 `js/demo.js` (P5 규칙, 90초 반복). `hud.html?demo`, `app.html?screen=home&demo` |
 | 실제 브리지 (BLE) | `http://localhost:8765/display.html?manual` → **BLE 브리지 연결** | Chrome/Edge Web Bluetooth로 ESP32 `MSAgent-xxxx`에 직접 연결 (role `hud`). Pi에서 `p6_comm` · `p5_devmgr` · `rf_stub --cycle --motion` |
-| WebSocket 중계 | `?ws=ws://주소/ws` | 같은 한 줄 JSON을 WebSocket으로 주고받는 중계 서버가 있을 때 (팀 시연용 로컬 시뮬레이터. 이 저장소에는 없음) |
+| 컨트롤러 재생 (Pi 없이) | `python3 apps/hud-web/backend/server.py` → `http://localhost:8765/display.html` | 중계 서버가 Mac용으로 빌드한 실제 P1·P2·P4·P5·P6에 브리지처럼 붙어 주행 파일을 재생. 아래 "중계 서버" 참고. 다른 주소의 서버는 `?ws=ws://주소/ws` |
 
 `?manual` → 자동 연결 안 함. 주소에 아무것도 없으면 같은 호스트의 `/ws`에 자동 연결을 시도합니다(정적 서버에서는 2초마다 재시도만 하고 무해).
 
+### 중계 서버 (`backend/server.py`): Pi·ESP32 없이 실제 컨트롤러에 붙이기
+```
+cmake -S controller -B controller/build && cmake --build controller/build -j8     # 한 번만 (Mac, Linux)
+python3 apps/hud-web/backend/server.py --ride <주행 기록 폴더 | samples_100hz.npy | trip.bin>
+```
+- 정적 파일과 `/ws`를 같은 포트로 제공. 파이썬 표준 라이브러리만 씀
+- ESP32 브리지 자리에 가상 터미널로 `p6_comm_sim`에 붙는다. WebSocket 연결 하나 = 브리지 연결 번호 하나(최대 3), 줄 형식은 브리지와 같음 (`<id>|CONNECT`, `<id>|<JSON>`, `<id>|DISCONNECT`, `ALL|…`, `<id>|DROP`)
+- 화면에 나오는 INT·MOT는 Pi와 같은 코드(P1 재생 → P2 → P4 → P5 → P6)가 만든 것. MOT의 ax·ay는 주행 기록의 실제 측정값
+- **실제와 다른 것**: P3는 고정 확률을 내는 `fake_p3`(`--p`, 기본 0.95 → 10초 뒤 Tier 1, 60초 뒤 Tier 2). 기록된 주행에는 예측값 pax·pay가 없어 "예측"은 빈칸. BLE 페어링·MTU·무선 끊김은 확인 못 함
+- 깜빡이(M11 TURN): `turn_sig_sim --stdin`을 함께 띄움. 서버를 띄운 터미널에 `1`(센서1 우회전) / `2`(센서2 좌회전) + Enter, 또는 `curl -X POST 'localhost:8765/sim/touch?sensor=1'`. 터치할 때마다 켜고 끄며 반대쪽을 누르면 바뀜
+- `--ride` 없으면 가짜 사인파 주행. `--start-s 300` 그 초부터, `--speed 2` 배속, `--host 0.0.0.0` 다른 기기에서 열기, `--verbose` HB·MOT까지 출력
+
 | 화면 | 파일 | RF 역할 | 받는 메시지 | 보내는 메시지 |
 |---|---|---|---|---|
-| 차량 디스플레이 (1920×720) | `display.html` | `hud`, dev `hud-01` | INT tier 1·2, MOT (Tier 2 ON 동안), HB, (로컬 백엔드만) DBG | HELLO, SCR(on, att=false), OVR(`airflow-01`·`display-01`), HB |
+| 차량 디스플레이 (1920×720) | `display.html` | `hud`, dev `hud-01` | INT tier 1·2, MOT (Tier 2 ON 동안), TURN (깜빡이), HB, (로컬 백엔드만) DBG | HELLO, SCR(on, att=false), OVR(`airflow-01`·`display-01`), HB |
 | HUD (검은 바탕, 반사 모드) | `hud.html` | 디스플레이 연결 공유 (없으면 직접 `hud`) | 위와 같음 | 위와 같음 (직접 연결일 때) |
 | 탑승객 앱 (폰 세로) | `app.html` | `app`, dev = 폰 UUID | INT tier 1·2·3, MOT (Tier 3 ON 동안), PROF, HB | HELLO, SCR(on, att), OVR(공용 2개 + 내 ID), PROF, HB |
 
@@ -29,6 +41,7 @@ python -m http.server 8765
 - 연결 전·끊김: 송풍·앰비언트는 **"알 수 없음"** + 스위치 비활성 (앱 APP-05 ⑦과 같은 규칙)
 - 수동 조작 시 **LEARN 안내**: 켜진 지 30초 안에 끄면 "다음부터 덜 켜지고 5분 동안 다시 켜지지 않아요", 직접 켜면 "다음부터 조금 더 일찍 켜져요" (POLICY.md 규칙 설명, 판단은 컨트롤러)
 - RF 로그에서 HB 줄은 빼고 개수만 (로그 상단 HB↑/↓)
+- **방향 전환(깜빡이)**: 오른쪽 칸의 가속도 공·예측 공을 없애고, Pi에 단 터치 센서(1 = 우회전, 2 = 좌회전)의 M11 TURN을 호박색 화살표 깜빡임으로 보여 줌. HUD도 같은 쪽 화살표. 연결이 끊기면 끔. 데모(`?demo`)는 18~26초 우회전, 44~52초 좌회전
 - HUD: 디스플레이 화면을 끄면 HUD도 함께 꺼짐(같은 차량 화면 앱), 연결이 끊기면 페이드 없이 즉시 꺼짐 (NFR-01)
 
 ### 탑승객 앱 웹 시연판 (`app.html`, v0.2)
@@ -53,6 +66,7 @@ apps/hud-web/
   js/motiondots.js  시각 모션 큐(점)
   js/demo.js        브라우저 단독 가짜 컨트롤러 (P5 규칙대로 INT·MOT 보냄)
   js/common.js      로그, 연결 칩, 수동 조작 대기(낙관적 UI → INT 회신으로 확정, 3초 뒤 되돌림)
+  backend/server.py 중계 서버: 정적 파일 + /ws ↔ 컨트롤러 Mac 빌드 (pty로 브리지 흉내)
   css/common.css    색·글꼴 토큰 (LG 레드 #A50034, 웜 차콜, 웜 오프화이트)
 ```
 

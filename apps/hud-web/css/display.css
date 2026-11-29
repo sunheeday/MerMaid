@@ -74,12 +74,16 @@ html, body { overflow: hidden; background: #000; }
 /* 움직임 */
 .motion { display: grid; grid-template-columns: 210px 1fr; grid-template-rows: auto 210px 1fr; column-gap: 20px; }
 .motion .eyebrow { grid-column: 1 / -1; }
-.gmeter svg { width: 210px; height: 210px; }
+.turn { position: relative; width: 210px; height: 210px; }
+.turn svg { width: 210px; height: 210px; }
+.turn b { position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; font-size: 15px; font-weight: 600; color: var(--faint); }
 .ring { fill: none; stroke: var(--line-2); }
-.axis { stroke: var(--line); }
-.lbl { fill: var(--faint); font-size: 11px; text-anchor: middle; }
-.ball { fill: var(--text); filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.6)); }
-.ghost { fill: none; stroke: var(--t2); stroke-width: 2; stroke-dasharray: 3 3; opacity: 0; transition: opacity 0.3s; }
+/* 깜빡이: 꺼진 쪽은 희미한 윤곽, 켜진 쪽은 호박색으로 0.7초 간격 깜빡임 (실제 차 깜빡이와 비슷한 빠르기) */
+.arrow { fill: none; stroke: var(--line-2); stroke-width: 3; stroke-linejoin: round; }
+.turn[data-dir="L"] #turnL, .turn[data-dir="R"] #turnR { fill: var(--turn); stroke: var(--turn); animation: blink 0.7s steps(1, end) infinite; filter: drop-shadow(0 0 10px var(--turn)); }
+.turn[data-dir="L"] b, .turn[data-dir="R"] b { color: var(--turn); }
+@keyframes blink { 50% { opacity: 0.15; } }
+@media (prefers-reduced-motion: reduce) { .turn #turnL, .turn #turnR { animation: none !important; } }
 .readout { display: grid; align-content: center; gap: 14px; }
 .readout div { display: grid; }
 .readout small { color: var(--muted); font-size: 13px; }

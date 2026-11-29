@@ -49,6 +49,8 @@ export function parseIncoming(m) {
       return Number.isFinite(m.mssq) && Number.isFinite(m.sens) ? m : null;
     case 'HB':
       return Number.isInteger(m.seq) ? m : null;
+    case 'TURN': // M11 깜빡이 (터치 센서). C → HUD
+      return ['L', 'R', 'off'].includes(m.dir) ? { t: 'TURN', dir: m.dir } : null;
     case 'DBG':
       return m; // 로컬 백엔드 전용 확장 (실제 Pi는 보내지 않음)
     default:

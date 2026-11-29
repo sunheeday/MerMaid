@@ -1,5 +1,5 @@
 // 차량 디스플레이 — RF role "hud" (dev "hud-01"). HUD 화면과 한 연결을 공유하고 BroadcastChannel로 HUD 창에 중계.
-// 받는 것: INT tier 1·2, MOT (Tier 2 ON일 때만 스트림), HB, (로컬 백엔드만) DBG
+// 받는 것: INT tier 1·2, MOT (Tier 2 ON일 때만 스트림), TURN (깜빡이), HB, (로컬 백엔드만) DBG
 // 보내는 것: HELLO, SCR(on, att=false), OVR(airflow-01 | display-01), HB
 import { DEV, MOT_STALE_MS, msg } from './protocol.js';
 import { RFLink, autoConnect, defaultWsUrl } from './rflink.js';
@@ -9,7 +9,7 @@ import { $, HUD_CHANNEL, Overrides, linkLabel, makeLog } from './common.js';
 
 const S = {
   link: 'idle', t1: false, t2: false, screen: true,
-  mot: { ax: 0, ay: 0, pax: null, pay: null }, lastMot: 0,
+  mot: { ax: 0, ay: 0, pax: null, pay: null }, lastMot: 0, turn: 'off',
   cues: null, phones: null, speed: null, everConnected: false,
   onSince: { [DEV.airflow]: null, [DEV.display]: null }, // 학습 안내용: 켜진 시각
 };
@@ -53,6 +53,10 @@ function onMessage(m) {
   } else if (m.t === 'MOT') {
     S.mot = m; S.lastMot = performance.now(); dots.feed(m);
     relay?.postMessage({ m });
+  } else if (m.t === 'TURN') {
+    S.turn = m.dir;
+    relay?.postMessage({ m });
+    render();
   } else if (m.t === 'DBG') {
     S.cues = m.cues || null; S.phones = m.phones || null; S.speed = m.speed;
     const ev = (m.ev || []).filter((e) => e.tag).pop();
@@ -71,10 +75,10 @@ function onState(state, info) {
   render();
 }
 
-function safeOff() { S.t1 = false; S.t2 = false; S.cues = null; S.onSince[DEV.airflow] = S.onSince[DEV.display] = null; ovr.clear(); dots.zero(); }
+function safeOff() { S.t1 = false; S.t2 = false; S.turn = 'off'; S.cues = null; S.onSince[DEV.airflow] = S.onSince[DEV.display] = null; ovr.clear(); dots.zero(); }
 
 relay && (relay.onmessage = (e) => {
-  if (e.data?.hello) relay.postMessage({ snap: { link: S.link, t1: S.t1, t2: S.t2, screen: S.screen } });
+  if (e.data?.hello) relay.postMessage({ snap: { link: S.link, t1: S.t1, t2: S.t2, screen: S.screen, turn: S.turn } });
 });
 setInterval(() => relay?.postMessage({ link: S.link }), 1000); // HUD 창이 디스플레이가 살아 있는지 알게
 
@@ -108,6 +112,11 @@ function render() {
     el.dataset.on = known && !!S.cues[k];
     el.title = !known ? '폰 상태는 각 폰에서 관리 (HUD는 Tier 3 INT를 받지 않음)' : S.phones && !S.phones[k] ? `${k} 폰 미연결` : `${k} 모션 큐 ${S.cues[k] ? 'ON' : 'OFF'}`;
   }
+  // 깜빡이 (M11 TURN): 터치 센서 1 = 우회전, 2 = 좌회전. 연결이 끊기면 끔
+  const turn = live ? S.turn : 'off';
+  $('turn').dataset.dir = turn;
+  $('turnText').textContent = { L: '좌회전 예정', R: '우회전 예정', off: '직진' }[turn];
+  $('vTurn').textContent = { L: '좌회전', R: '우회전', off: '—' }[turn];
   $('fan').dataset.on = S.t1; $('fanText').textContent = !live ? '송풍 —' : S.t1 ? '송풍 작동 중' : '송풍 대기';
   dots.setOn(S.t2 && live);
   $('safe').hidden = !(S.link === 'lost' || (S.link === 'closed' && S.everConnected));
@@ -129,20 +138,13 @@ const spark = $('spark'), sg = spark.getContext('2d');
 let lastSample = 0;
 function frame(now) {
   if (now - S.lastMot > MOT_STALE_MS) S.mot = { ax: 0, ay: 0, pax: null, pay: null };
-  const { ax, ay, pax, pay } = S.mot;
+  const { ax, ay, pay } = S.mot;
   const on = S.t2 && S.link === 'connected';
   // glow: 예측값이 있으면 그쪽을 먼저 (빛이 차보다 먼저 움직임). ay + = 왼쪽
   const lead = pay ?? ay;
   $('glowL').style.opacity = on ? clamp(lead / 2.2, 0, 1) * 0.95 : 0;
   $('glowR').style.opacity = on ? clamp(-lead / 2.2, 0, 1) * 0.95 : 0;
-  // G-미터: 가속 방향으로 공이 움직임 (위 = 앞 가속, 왼쪽 = 왼쪽 가속)
-  const k = 30;
-  $('gBall').setAttribute('cx', clamp(-ay * k, -88, 88)); $('gBall').setAttribute('cy', clamp(-ax * k, -88, 88));
-  const g = $('gGhost');
-  g.style.opacity = pax != null ? 0.9 : 0;
-  if (pax != null) { g.setAttribute('cx', clamp(-pay * k, -88, 88)); g.setAttribute('cy', clamp(-pax * k, -88, 88)); }
   $('vAx').textContent = ax.toFixed(2); $('vAy').textContent = ay.toFixed(2);
-  $('vPred').textContent = pax != null ? `${pax.toFixed(1)} / ${pay.toFixed(1)}` : '—';
   if (now - lastSample > 100) { lastSample = now; drawSpark(); }
   $('mediaProg').style.width = ((now / 1000) % 240) / 2.4 + '%';
   requestAnimationFrame(frame);

@@ -69,23 +69,21 @@
         </div>
       </section>
 
-      <!-- 오른쪽: 차량 움직임 (MOT) -->
+      <!-- 오른쪽: 방향 전환 예측 (TURN, 깜빡이 터치 센서) + 차량 움직임 (MOT) -->
       <section class="panel motion">
-        <p class="eyebrow">차량 움직임 <small>MOT · 10 Hz</small></p>
-        <div class="gmeter">
-          <svg viewBox="-100 -100 200 200" aria-label="가속도 방향">
-            <circle r="92" class="ring"/><circle r="61" class="ring"/><circle r="30" class="ring"/>
-            <line x1="-92" x2="92" class="axis"/><line y1="-92" y2="92" class="axis"/>
-            <text y="-74" class="lbl">가속</text><text y="84" class="lbl">제동</text>
-            <text x="-80" y="4" class="lbl">좌</text><text x="80" y="4" class="lbl">우</text>
-            <circle r="9" class="ghost" id="gGhost"/>
-            <circle r="11" class="ball" id="gBall"/>
+        <p class="eyebrow">방향 전환 <small>깜빡이 · TURN</small></p>
+        <div class="turn" id="turn" data-dir="off" aria-live="polite">
+          <svg viewBox="-100 -100 200 200" aria-hidden="true">
+            <circle r="92" class="ring"/>
+            <path class="arrow" id="turnL" d="M-14 -34 L-76 0 L-14 34 L-14 14 L-2 14 L-2 -14 L-14 -14 Z"/>
+            <path class="arrow" id="turnR" d="M14 -34 L76 0 L14 34 L14 14 L2 14 L2 -14 L14 -14 Z"/>
           </svg>
+          <b id="turnText">직진</b>
         </div>
         <div class="readout num">
           <div><small>전후 ax</small><b id="vAx">0.00</b></div>
           <div><small>좌우 ay</small><b id="vAy">0.00</b></div>
-          <div><small>2초 뒤 예측</small><b id="vPred">—</b></div>
+          <div><small>다음 방향</small><b id="vTurn">—</b></div>
         </div>
         <canvas class="spark" id="spark"></canvas>
         <div class="fan" id="fan"><svg viewBox="0 0 40 40" aria-hidden="true"><g id="fanBlades"><path d="M20 20c0-8 2-14 7-14s3 8-7 14Zm0 0c8 0 14 2 14 7s-8 3-14-7Zm0 0c0 8-2 14-7 14s-3-8 7-14Zm0 0c-8 0-14-2-14-7s8-3 14 7Z" fill="currentColor"/></g><circle cx="20" cy="20" r="3" fill="var(--surface)"/></svg><span id="fanText">송풍 대기</span></div>

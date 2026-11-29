@@ -1,4 +1,4 @@
-// HUD — 가속 방향 앰비언트 큐 (Tier 2, display-01). 도로에 정합할 필요 없는 방향 표시만.
+// HUD — 가속 방향 앰비언트 큐 (Tier 2, display-01)와 깜빡이 화살표 (M11 TURN). 도로에 정합할 필요 없는 방향 표시만.
 // 연결: 같은 브라우저에 차량 디스플레이 창이 있으면 그 연결을 따름(중계), 없으면 직접 role "hud"로 연결.
 import { DEV, MOT_STALE_MS, msg } from './protocol.js';
 import { RFLink, autoConnect, defaultWsUrl } from './rflink.js';
@@ -6,7 +6,7 @@ import { DemoController } from './demo.js';
 import { $, HUD_CHANNEL, linkLabel } from './common.js';
 
 // screen: 차량 디스플레이의 화면 ON/OFF(= Tier 2 게이트). HUD는 차량 화면 앱의 다른 보기라서 함께 꺼짐
-const S = { link: 'idle', t1: false, t2: false, screen: true, mot: { ax: 0, ay: 0, pax: null, pay: null }, lastMot: 0, mode: 'self', lastRelay: 0 };
+const S = { link: 'idle', t1: false, t2: false, screen: true, mot: { ax: 0, ay: 0, pax: null, pay: null }, lastMot: 0, turn: 'off', mode: 'self', lastRelay: 0 };
 const opt = { mirror: 'none', bright: 0.85, gain: 1 };
 try { Object.assign(opt, JSON.parse(localStorage.getItem('mermaid-hud-opt') || '{}')); } catch {}
 const saveOpt = () => { try { localStorage.setItem('mermaid-hud-opt', JSON.stringify(opt)); } catch {} };
@@ -14,7 +14,7 @@ const saveOpt = () => { try { localStorage.setItem('mermaid-hud-opt', JSON.strin
 // ───────── 상태 반영
 function setLink(state, info = {}) {
   S.link = state;
-  if (state !== 'connected') { S.t1 = false; S.t2 = false; alpha = 0; } // 안전 OFF: 페이드 없이 즉시 (NFR-01)
+  if (state !== 'connected') { S.t1 = false; S.t2 = false; S.turn = 'off'; alpha = 0; } // 안전 OFF: 페이드 없이 즉시 (NFR-01)
   $('linkChip').dataset.s = state; $('ld').dataset.s = state;
   $('linkText').textContent = S.mode === 'follow' ? (state === 'connected' ? '디스플레이 연결 공유 중' : linkLabel(state, info)) : linkLabel(state, info);
   showAir();
@@ -23,6 +23,7 @@ function showAir() { $('air').dataset.on = S.t1 && S.screen && S.link === 'conne
 function onMessage(m) {
   if (m.t === 'INT') { if (m.tier === 1) S.t1 = m.on; if (m.tier === 2) S.t2 = m.on; showAir(); }
   else if (m.t === 'MOT') { S.mot = m; S.lastMot = performance.now(); }
+  else if (m.t === 'TURN') S.turn = m.dir;
 }
 
 // ───────── 직접 연결
@@ -47,7 +48,7 @@ if (ch) {
     if (S.mode === 'self' && decided) return;
     if (!decided && (d.snap || d.link)) { decided = true; S.mode = 'follow'; $('connRow').hidden = true; }
     S.lastRelay = performance.now();
-    if (d.snap) { S.t1 = d.snap.t1; S.t2 = d.snap.t2; if (d.snap.screen != null) S.screen = d.snap.screen; setLink(d.snap.link); }
+    if (d.snap) { S.t1 = d.snap.t1; S.t2 = d.snap.t2; S.turn = d.snap.turn || 'off'; if (d.snap.screen != null) S.screen = d.snap.screen; setLink(d.snap.link); }
     if (d.link && d.link !== S.link) setLink(d.link);
     if (d.screen != null) { S.screen = d.screen; if (!S.screen) alpha = 0; showAir(); }
     if (d.m) onMessage(d.m);
@@ -83,6 +84,7 @@ function frame(now) {
 function draw() {
   const W = cv.width, H = cv.height;
   g.clearRect(0, 0, W, H);
+  drawTurn(W, H);
   if (alpha < 0.01) return;
   const a = alpha * opt.bright, mag = Math.min(1, Math.hypot(px, py));
   const cx = W / 2 + px * W * 0.36 * opt.gain, cy = H * 0.62 - py * H * 0.16 * opt.gain;
@@ -118,6 +120,20 @@ function draw() {
   }
 }
 requestAnimationFrame(frame);
+
+// 깜빡이 (M11 TURN): 켜진 쪽 위에 호박색 화살표가 0.7초 간격으로 깜빡임. Tier 2와 상관없이, 연결·화면이 켜져 있을 때만
+function drawTurn(W, H) {
+  if (S.turn === 'off' || S.link !== 'connected' || !S.screen) return;
+  if (Math.floor(performance.now() / 350) % 2) return; // 0.35초 켜짐 · 0.35초 꺼짐
+  const dir = S.turn === 'R' ? 1 : -1, s = Math.min(W, H) * 0.11 * opt.gain;
+  const cx = W / 2 + dir * W * 0.3, cy = H * 0.3;
+  g.save(); g.translate(cx, cy); g.scale(dir, 1);
+  g.fillStyle = `rgba(255,176,32,${0.95 * opt.bright})`; g.shadowColor = 'rgba(255,176,32,0.8)'; g.shadowBlur = s * 0.5;
+  g.beginPath(); // 오른쪽을 가리키는 화살표 (dir = -1이면 좌우 뒤집힘)
+  g.moveTo(-s, -s * 0.35); g.lineTo(0, -s * 0.35); g.lineTo(0, -s * 0.8); g.lineTo(s, 0);
+  g.lineTo(0, s * 0.8); g.lineTo(0, s * 0.35); g.lineTo(-s, s * 0.35); g.closePath(); g.fill();
+  g.restore();
+}
 
 // ───────── 설정 패널 (움직이면 보이고 3초 뒤 숨김)
 const panel = $('panel'); let hideT = 0;
