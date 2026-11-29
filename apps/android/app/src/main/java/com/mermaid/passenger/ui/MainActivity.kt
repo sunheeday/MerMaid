@@ -27,6 +27,24 @@ import androidx.activity.result.ActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -43,10 +61,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -246,26 +260,40 @@ fun AppRoot(act: MainActivity, tick: Int) {
     }
 }
 
-/** 화면 아래에 붙는 탭 바. 분할 화면처럼 높이가 낮으면 바를 얇게 하고 아이콘만 보인다 */
+/**
+ * 화면 아래에 붙는 탭 바. 기본 NavigationBar(80dp)보다 얇게: 바 56dp, 아이콘 20dp, 이름 10.5sp.
+ * 고른 탭은 브랜드 색 + 아이콘 뒤 작은 알약. 위쪽은 얇은 선 하나로만 나눈다.
+ * 분할 화면처럼 높이가 낮으면 44dp로 줄이고 아이콘만 보인다 (이름은 contentDescription으로 읽힌다).
+ */
 @Composable
 private fun BottomTabs(current: Tab, onPick: (Tab) -> Unit) {
     val compact = LocalConfiguration.current.screenHeightDp < 480
-    NavigationBar(
-        modifier = if (compact) Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets).height(56.dp) else Modifier,
-        containerColor = MaterialTheme.colorScheme.surface,
-        windowInsets = if (compact) WindowInsets(0) else NavigationBarDefaults.windowInsets,
-    ) {
-        Tab.entries.forEach { t ->
-            NavigationBarItem(
-                selected = t == current,
-                onClick = { if (t != current) onPick(t) },
-                icon = { Icon(t.icon, contentDescription = t.label) },
-                // 낮은 화면에서는 아이콘만 (이름은 contentDescription으로 읽힌다)
-                label = if (compact) null else ({ Text(t.label) }),
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MM.Brand, selectedTextColor = MM.Brand, indicatorColor = MM.Brand.copy(alpha = 0.12f),
-                ),
-            )
+    val accent = MaterialTheme.colorScheme.primary
+    val idle = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).windowInsetsPadding(WindowInsets.navigationBars)) {
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        Row(Modifier.fillMaxWidth().height(if (compact) 44.dp else 56.dp).selectableGroup()) {
+            Tab.entries.forEach { t ->
+                val sel = t == current
+                val tint by animateColorAsState(if (sel) accent else idle, label = "tabTint")
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(selected = sel, role = Role.Tab, onClick = { if (!sel) onPick(t) }),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(13.dp))
+                            .background(if (sel) accent.copy(alpha = 0.12f) else Color.Transparent),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(t.icon, contentDescription = t.label, tint = tint, modifier = Modifier.size(20.dp)) }
+                    if (!compact) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(t.label, color = tint, fontSize = 10.5.sp, lineHeight = 12.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }
