@@ -62,8 +62,8 @@
 |---|---|---|---|
 | S3 직접 업로드 | 차 → S3 "upload log" | 없음. 지금은 서버가 파일을 받아 검증한 뒤 S3에 씀 (`storage.put_new`) | **없음** |
 | S3 | ride logs, models (원본, 모델 백업) | `server/storage.py`(rides/만, 조건부 쓰기, 버전 관리) | **일부** |
-| Parquet | 주행 로그, 피처 저장 형식 | 없음 (pyarrow·duckdb 의존성 없음) | **없음** |
-| DuckDB | FastAPI 옆 질의 엔진 | 없음. 지금 색인은 SQLAlchemy(SQLite/PostgreSQL) | **없음** |
+| Parquet | 주행 로그, 피처 저장 형식 | `server/parquet_db.py`: 주행 파일 → 표 7개 Parquet (B3, 2026-11-30) | **있음 (로컬)** |
+| DuckDB | FastAPI 옆 질의 엔진 | `DATABASE_URL=parquet:///DIR`로 SQL 색인과 바꿔 씀, `query` 명령 (B3) | **있음 (로컬)** |
 | PyTorch 학습 | EC2 안, 주 1회 배치 | `ml/experiments/v6`(world6), `v7`(GPU, Nebius), `export_ctx.py`(C++ 내보내기). 예약 실행·서버 연결 없음 | **실험만** |
 | 반응 라벨 | 이벤트 기록에서 만듦 | 차: `controller/common/ctx_label.*`. 서버 쪽 Python 라벨 빌더 없음 | **차만** |
 | CloudFront | CDN · model distribution | 없음 | **없음** |

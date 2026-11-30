@@ -5,7 +5,7 @@
 환경 변수 (.env.example을 .env로 복사해 채운다. docker compose는 compose.yaml 참고):
   MERMAID_API_KEY   필수. 모든 /api 요청의 X-API-Key 헤더 (/api/health 제외)
   MERMAID_DATA      로컬 작업 폴더 (기본 server/data): incoming/ (받는 중), 기본 저장소와 DB, S3 캐시
-  DATABASE_URL      중앙 DB (기본 sqlite:///MERMAID_DATA/mermaid.db, server/db.py)
+  DATABASE_URL      중앙 색인 (기본 sqlite:///MERMAID_DATA/mermaid.db, server/db.py). parquet:///DIR이면 Parquet + DuckDB (그림 B)
   STORAGE_URL       주행 파일 저장소 (기본 file://MERMAID_DATA, s3://bucket/prefix도 됨, server/storage.py)
   MERMAID_MAX_UPLOAD_MB  업로드 최대 크기 (기본 1024)
 """
@@ -23,9 +23,8 @@ from pathlib import Path
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy.exc import IntegrityError
 
-from .db import DB, default_url
+from .db import RideExists, default_url, open_db
 from .ridefile import RIDE_ID, RideFile, RideFileError
 from .storage import Storage, open_storage, ride_key
 
@@ -50,7 +49,7 @@ def create_app(data_dir: str | Path | None = None, api_key: str | None = None, m
     max_bytes = int((max_upload_mb or float(os.environ.get("MERMAID_MAX_UPLOAD_MB", "1024"))) * 1048576)
     incoming = data / "incoming"
     incoming.mkdir(parents=True, exist_ok=True)
-    db = DB(database_url or os.environ.get("DATABASE_URL") or default_url(data))
+    db = open_db(database_url or os.environ.get("DATABASE_URL") or default_url(data))
     store: Storage = open_storage(storage_url or os.environ.get("STORAGE_URL"), data, os.environ.get("MERMAID_CACHE"))
     store.check()
 
@@ -127,7 +126,7 @@ def create_app(data_dir: str | Path | None = None, api_key: str | None = None, m
             try:
                 with RideFile(part) as rf:
                     db.insert_ride(rf, sha256, size, _now())
-            except IntegrityError:
+            except RideExists:
                 have = db.ride(ride_id)
                 if have is None:
                     raise

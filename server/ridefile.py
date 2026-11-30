@@ -204,6 +204,19 @@ class RideFile:
             "SELECT mono_ns, t, phone, spd, brg, acc, alt FROM gps ORDER BY mono_ns, rowid")]
 
     # ---------- 원본 샘플 ----------
+    def all_samples(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """주행 전체 원본 (Parquet 변환용): seq (n,) int64, data (n × columns) float32, hold (n,) bool. 빈 구간은 채우지 않는다"""
+        k = len(self.columns)
+        seqs, parts, holds = [], [], []
+        for seq0, n, data, hb in self.con.execute("SELECT seq0, n, data, hold FROM samples ORDER BY seq0"):
+            seqs.append(np.arange(seq0, seq0 + n, dtype=np.int64))
+            parts.append(np.frombuffer(data, dtype="<f4").reshape(n, k) if k else np.zeros((n, 0), dtype="<f4"))
+            holds.append(np.unpackbits(np.frombuffer(hb, dtype=np.uint8), bitorder="little")[:n].astype(bool) if hb
+                         else np.zeros(n, dtype=bool))
+        if not seqs:
+            return np.zeros(0, dtype=np.int64), np.zeros((0, k), dtype="<f4"), np.zeros(0, dtype=bool)
+        return np.concatenate(seqs), np.concatenate(parts), np.concatenate(holds)
+
     def samples(self, t_from: float = 0.0, t_to: float | None = None, cols: list[str] | None = None) -> dict:
         """[t_from, t_to) 구간의 원본. 반환: {hz, columns, t, data(n × cols, NaN 가능), hold(구간 안 인덱스)}"""
         hz = self.hz

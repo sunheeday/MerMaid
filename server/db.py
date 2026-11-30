@@ -5,7 +5,8 @@
 
 SQLAlchemy Core. 연결은 DATABASE_URL 하나로 정한다:
   sqlite:///server/data/mermaid.db               로컬 기본 (파일 하나)
-  postgresql+psycopg://user:pw@host:5432/mermaid  docker compose, AWS RDS
+  postgresql+psycopg://user:pw@host:5432/mermaid  docker compose (그림 A)
+  parquet:///abs/dir                             그림 B: Parquet 파일 + DuckDB 질의 (server/parquet_db.py, open_db가 고름)
 표는 시작할 때 없으면 만든다 (create_all). 표 모양을 바꿀 때는 새 DB에 reindex로 다시 채운다.
 """
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 from sqlalchemy import (BigInteger, Column, Float, Index, Integer, MetaData, Table, Text, create_engine, event,
                         func, insert, inspect, select)
 from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import IntegrityError
 
 from .ridefile import RideFile
 
@@ -90,6 +92,19 @@ class SchemaMismatch(RuntimeError):
     pass
 
 
+class RideExists(Exception):
+    """같은 ride_id가 이미 색인에 있다 (SQL: 기본 키 충돌, Parquet: rides 파일이 이미 있음)"""
+
+
+def open_db(url: str):
+    """DATABASE_URL로 색인을 고른다. parquet:///<폴더> = 그림 B의 Parquet + DuckDB (server/parquet_db.py), 나머지는 SQL"""
+    if url.startswith("parquet:"):
+        from .parquet_db import ParquetDB
+
+        return ParquetDB.from_url(url)
+    return DB(url)
+
+
 class DB:
     def __init__(self, url: str):
         self.engine = make_engine(url)
@@ -111,7 +126,7 @@ class DB:
 
     # ---------- 쓰기 ----------
     def insert_ride(self, rf: RideFile, sha256: str, size_bytes: int, received_at: str) -> None:
-        """주행 하나의 색인과 10초 기록을 한 트랜잭션으로. 같은 ride_id가 이미 있으면 IntegrityError"""
+        """주행 하나의 색인과 10초 기록을 한 트랜잭션으로. 같은 ride_id가 이미 있으면 RideExists"""
         s = rf.summary()
         row = asdict(s)
         row.update(phones=json.dumps(s.phones), health=json.dumps(s.health), sha256=sha256, size_bytes=size_bytes,
@@ -124,11 +139,14 @@ class DB:
         labels = [{"ride_id": rid, "t": r["t"], "phone": r["phone"], "misc": r["misc"]} for r in rf.label_rows()]
         events = [{"ride_id": rid, "t": r["t"], "sender": r["sender"], "kind": r["kind"], "value": r["value"]}
                   for r in rf.ctx_rows()]
-        with self.engine.begin() as con:
-            con.execute(insert(ride), {c: row[c] for c in RIDE_COLS})
-            for table, rows in ((cycle, cycles), (decision, decisions), (label, labels), (ride_event, events)):
-                if rows:
-                    con.execute(insert(table), rows)
+        try:
+            with self.engine.begin() as con:
+                con.execute(insert(ride), {c: row[c] for c in RIDE_COLS})
+                for table, rows in ((cycle, cycles), (decision, decisions), (label, labels), (ride_event, events)):
+                    if rows:
+                        con.execute(insert(table), rows)
+        except IntegrityError as e:
+            raise RideExists(rid) from e
 
     # ---------- 읽기 ----------
     @staticmethod

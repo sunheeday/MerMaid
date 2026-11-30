@@ -538,6 +538,18 @@ CREATE TABLE event (id INTEGER PRIMARY KEY, ride_id TEXT, t REAL, sender TEXT, k
 새 DB를 가리키고 `python -m server.reindex`로 다시 채운다 (이미 있는 주행은 건너뜀. `received_at`은 다시 채운 시각이 된다).
 예전 모양의 표가 남아 있으면 서버가 시작하지 않고 reindex하라고 알린다.
 
+#### 9-1-1. 그림 B 색인: Parquet + DuckDB (`DATABASE_URL=parquet:///DIR`)
+
+`docs/architecture/CLOUD_PLAN.md` B3. `server/parquet_db.py`가 `server/db.py`와 같은 함수(`insert_ride`, `ride`, `rides`, `cycles`)를 가져서 API는 그대로이고, `DATABASE_URL`의 `parquet://`로 고른다 (`server/db.py open_db`). API 시험은 두 색인에 똑같이 돈다 (`server/tests/conftest.py`의 `parquet` 백엔드).
+
+- 주행 하나를 받으면 표마다 Parquet 파일 하나: `<DIR>/<표>/device=<기기>/date=<YYYY-MM-DD>/<ride_id>.parquet` (기기 = ride_id 앞부분, 날짜 = `wall_start`, 없으면 받은 날). zstd 압축.
+- 표: `rides`(위 `ride`와 같은 열), `cycles`(+ `mono_ns`, 모델 입력 `x` float64 목록), `decisions`, `labels`, `events`(ctx), `gps`, `samples`(100 Hz 원본: `seq`, `t`, `hold` + `meta.columns` 열 float32). `labels`·`events`·`gps`의 `i`는 파일에 적힌 순서.
+- 중앙 SQL DB와 달리 **원본 샘플과 `x`도 넣는다**. 학습 배치(B4)와 반응 라벨(C4 B)이 주행 파일을 하나씩 열지 않고 질의 하나로 읽게 하려는 것이다. 그래도 원본은 주행 파일이고, 이 폴더는 `python -m server.reindex`로 언제든 다시 만든다.
+- DuckDB는 읽기만 한다 (질의마다 메모리 연결, Parquet 파일 위의 view). 쓰기는 "파일 추가"뿐이고 `rides` 파일을 맨 마지막에 놓는다: `rides` 파일이 있어야 색인에 있는 주행이다. 쓰기는 `<DIR>/.lock` 파일 잠금으로 한 번에 하나.
+- 질의: `python -m server.parquet_db query "SELECT phone, count(*) FROM cycles GROUP BY phone" [--dir DIR] [--csv]`, 코드에서는 `ParquetDB(DIR).query(sql)` → pyarrow 표.
+- 실차 주행 3개 (2026-11-21·23): 53분 주행 SQLite 9.1 MB → Parquet 3.9 MB, 변환 0.7 s, 100 Hz 원본 31만 행 전체 질의 21 ms. 10초 기록은 SQL 색인과 같다.
+- 아직 없는 것: S3 `parquet/` 사본 (B1에서 `aws s3 sync`), 바뀌는 상태(기기·release) DB (D-6, C1·C2와 함께).
+
 ### 9-2. API v1 (모든 요청에 `X-API-Key` 헤더)
 
 | 메서드 | 경로 | 하는 일 | 응답 |

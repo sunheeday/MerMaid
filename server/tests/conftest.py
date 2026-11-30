@@ -88,17 +88,22 @@ def make_ride(path: Path, ride_id: str | None = None, n_samples: int = 2100, hol
     return path
 
 
-# 같은 API 시험을 저장소·DB 조합마다 돌린다. 기본은 로컬 폴더 + SQLite.
+# 같은 API 시험을 저장소·색인 조합마다 돌린다. 기본은 로컬 폴더 + SQLite, 그리고 로컬 폴더 + Parquet(그림 B, server/parquet_db.py).
 # PostgreSQL + S3(SeaweedFS 같은 S3 호환 서버)도 돌리려면 둘 다 정한다 (docs/controller/DATA_LOGGING.md §9-3):
 #   MERMAID_TEST_DATABASE_URL=postgresql+psycopg://…  MERMAID_TEST_STORAGE_URL=s3://bucket  (+ AWS_* 환경 변수)
 PG_URL = os.environ.get("MERMAID_TEST_DATABASE_URL")
 S3_URL = os.environ.get("MERMAID_TEST_STORAGE_URL")
-BACKENDS = ["local"] + (["pg_s3"] if PG_URL and S3_URL else [])
+# 그림 B (Parquet + S3)는 MERMAID_TEST_STORAGE_URL만 있으면 돈다 (PostgreSQL 없이)
+BACKENDS = ["local", "parquet"] + (["pg_s3"] if PG_URL and S3_URL else []) + (["parquet_s3"] if S3_URL else [])
 
 
-def backend_urls(backend: str) -> tuple[str | None, str | None]:
+def backend_urls(backend: str, tmp_path: Path) -> tuple[str | None, str | None]:
     if backend == "local":
         return None, None
+    if backend == "parquet":
+        return f"parquet://{tmp_path / 'parquet'}", None
+    if backend == "parquet_s3":
+        return f"parquet://{tmp_path / 'parquet'}", f"{S3_URL.rstrip('/')}/test-{uuid.uuid4().hex[:12]}"
     from server.db import DB, meta
 
     db = DB(PG_URL)
@@ -113,7 +118,7 @@ def client(request, tmp_path):
 
     from server.app import create_app
 
-    db_url, st_url = backend_urls(request.param)
+    db_url, st_url = backend_urls(request.param, tmp_path)
     app = create_app(tmp_path / "data", KEY, database_url=db_url, storage_url=st_url)
     with TestClient(app) as c:
         yield c

@@ -9,3 +9,6 @@ sqlalchemy>=2.0,<2.2
 psycopg[binary]>=3.2,<4
 # 주행 파일 저장소: s3:// (S3, MinIO). If-None-Match 조건부 쓰기는 1.35부터 (server/storage.py)
 boto3>=1.35
+# 그림 B 색인: Parquet 파일 + DuckDB 읽기 (server/parquet_db.py, DATABASE_URL=parquet:///DIR)
+duckdb>=1.1,<2
+pyarrow>=17
