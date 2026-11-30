@@ -140,3 +140,22 @@ def test_file_download(client, tmp_path):
     upload(client, f)
     r = client.get("/api/rides/pi01-00001-001/file", headers=H)
     assert r.status_code == 200 and r.content == f.read_bytes()
+
+
+def test_origin_secret(tmp_path):
+    """MERMAID_ORIGIN_SECRET: CloudFront가 붙이는 헤더가 없거나 틀리면 403 (키가 맞아도). health만 예외"""
+    from fastapi.testclient import TestClient
+
+    from server.app import create_app
+
+    with TestClient(create_app(tmp_path / "data", KEY, origin_secret="cdn-secret")) as c:
+        ok = {**H, "X-Origin-Verify": "cdn-secret"}
+        assert c.get("/api/rides", headers=ok).status_code == 200
+        assert c.get("/api/rides", headers=H).status_code == 403
+        assert c.get("/api/rides", headers={**H, "X-Origin-Verify": "nope"}).status_code == 403
+        assert c.get("/api/rides", headers={**H, "X-Forwarded-For": "127.0.0.1"}).status_code == 403
+        assert c.get("/api/rides", headers={"X-Origin-Verify": "cdn-secret"}).status_code == 401, "key still needed"
+        assert c.get("/api/health").status_code == 200
+        f = make_ride(tmp_path / "pi01-00001-001.sqlite")
+        assert upload(c, f).status_code == 403
+        assert upload(c, f, headers=ok).status_code == 201

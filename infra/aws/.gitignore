@@ -1,0 +1,9 @@
+# 상태 파일에는 API 키(random_password)가 들어 있다. 이 컴퓨터에만 둔다
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+tfplan
+plan.txt
+apply.txt

@@ -8,6 +8,8 @@
   DATABASE_URL      중앙 색인 (기본 sqlite:///MERMAID_DATA/mermaid.db, server/db.py). parquet:///DIR이면 Parquet + DuckDB (그림 B)
   STORAGE_URL       주행 파일 저장소 (기본 file://MERMAID_DATA, s3://bucket/prefix도 됨, server/storage.py)
   MERMAID_MAX_UPLOAD_MB  업로드 최대 크기 (기본 1024)
+  MERMAID_ORIGIN_SECRET  있으면 모든 요청(/api/health 빼고)에 X-Origin-Verify 헤더가 이 값이어야 한다. CloudFront만 이 헤더를
+                         붙이므로 다른 CloudFront나 직접 접속으로 EC2에 오는 요청을 막는다 (infra/aws). 없으면 검사 안 함
 """
 from __future__ import annotations
 
@@ -41,7 +43,8 @@ def _nan_to_none(a: np.ndarray) -> list:
 
 
 def create_app(data_dir: str | Path | None = None, api_key: str | None = None, max_upload_mb: float | None = None,
-               database_url: str | None = None, storage_url: str | None = None) -> FastAPI:
+               database_url: str | None = None, storage_url: str | None = None,
+               origin_secret: str | None = None) -> FastAPI:
     data = Path(data_dir or os.environ.get("MERMAID_DATA") or Path(__file__).resolve().parent / "data")
     key = api_key if api_key is not None else os.environ.get("MERMAID_API_KEY", "")
     if not key:
@@ -59,6 +62,17 @@ def create_app(data_dir: str | Path | None = None, api_key: str | None = None, m
         db.dispose()
 
     app = FastAPI(title="MerMaid log server", version="1", lifespan=lifespan)
+    origin = origin_secret if origin_secret is not None else os.environ.get("MERMAID_ORIGIN_SECRET", "")
+
+    if origin:
+        @app.middleware("http")
+        async def from_our_cdn_only(request, call_next):
+            # /api/health는 컨테이너 상태 검사(127.0.0.1)용으로 열어 둔다 (주행 수만 알려 줌).
+            # 보낸 쪽 IP로 판단하지 않는다: --proxy-headers라 X-Forwarded-For를 누구나 꾸밀 수 있다
+            got = request.headers.get("x-origin-verify", "")
+            if request.url.path != "/api/health" and not hmac.compare_digest(got.encode(), origin.encode()):
+                return JSONResponse({"detail": "not through the MerMaid CDN"}, status_code=403)
+            return await call_next(request)
     app.state.db = db
     app.state.data = data
     app.state.storage = store
