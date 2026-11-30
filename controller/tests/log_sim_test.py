@@ -177,8 +177,15 @@ def main():
     os.makedirs(state)
     runs, p7s = [], []
 
+    # 실차 배포처럼: release의 config/에는 장착값이 없고 P7은 --mount로 받는다 (ml/release.py, run_live.sh)
+    rel_config = os.path.join(tmp, "release_config")
+    os.makedirs(rel_config)
+    for f in ("policy.json", "thresholds.json"):
+        shutil.copy(os.path.join(CONFIG, f), rel_config)
+
     def p7(run, tag, *extra):
-        pr = Proc(tag, [os.path.join(BUILD, "p7_logger_sim"), "--dir", logs, "--config", CONFIG, "--ring", RING,
+        pr = Proc(tag, [os.path.join(BUILD, "p7_logger_sim"), "--dir", logs, "--config", rel_config,
+                        "--mount", os.path.join(CONFIG, "imu_mount.json"), "--ring", RING,
                         "--device-id", "pi01", "--min-free-mb", "1", *extra], run.dir, env)  # 디스크 여유와 무관하게
         p7s.append(pr)
         check(pr.wait_log("logging to", 0, 10), f"{tag} up")

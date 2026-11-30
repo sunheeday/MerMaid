@@ -1,7 +1,8 @@
 // P7 로거: P1의 공유 메모리 링(원본 IMU 100 Hz)과 P3·P4·P6의 LOG_*를 주행마다 SQLite 파일 하나로 남긴다.
-//   p7_logger [--dir ~/mermaid/logs] [--device-id pi01] [--min-free-mb 1024] [--config DIR] [--ring NAME]
+//   p7_logger [--dir ~/mermaid/logs] [--device-id pi01] [--min-free-mb 1024] [--config DIR] [--mount FILE] [--ring NAME]
 //             [--prio 11] [--once]
-//   --config DIR  imu_mount.json, policy.json, thresholds.json을 주행 파일 meta에 그대로 적는다
+//   --config DIR  policy.json, thresholds.json (그리고 --mount가 없으면 imu_mount.json)을 주행 파일 meta에 그대로 적는다
+//   --mount FILE  P1이 읽는 장착값 파일. 배포 release의 config/에는 장착값이 없어서 (차마다 다른 하드웨어 값) 따로 준다
 //   --once        첫 주행 파일을 닫으면 끝 (시험용)
 // 설계: docs/controller/DATA_LOGGING.md §6. 판단과 SQLite 쓰기는 common/ride_log.cpp.
 //
@@ -60,7 +61,7 @@ std::string trimmed_file(const std::string& path) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string dir, config_dir, device_id = "pi01", ring_name = ring::kDefaultName;
+    std::string dir, config_dir, mount_path, device_id = "pi01", ring_name = ring::kDefaultName;
     double min_free_mb = 1024;
     int prio = 11;
     bool once = false;
@@ -69,6 +70,7 @@ int main(int argc, char** argv) {
         const bool more = i + 1 < argc;
         if (a == "--dir" && more) dir = argv[++i];
         else if (a == "--config" && more) config_dir = argv[++i];
+        else if (a == "--mount" && more) mount_path = argv[++i];
         else if (a == "--device-id" && more) device_id = argv[++i];
         else if (a == "--ring" && more) ring_name = argv[++i];
         else if (a == "--min-free-mb" && more) min_free_mb = std::atof(argv[++i]);
@@ -76,7 +78,7 @@ int main(int argc, char** argv) {
         else if (a == "--once") once = true;
         else {
             std::fprintf(stderr,
-                         "usage: p7_logger [--dir DIR] [--device-id ID] [--min-free-mb MB] [--config DIR] [--ring NAME] "
+                         "usage: p7_logger [--dir DIR] [--device-id ID] [--min-free-mb MB] [--config DIR] [--mount FILE] [--ring NAME] "
                          "[--prio P] [--once]\n");
             return 2;
         }
@@ -98,14 +100,16 @@ int main(int argc, char** argv) {
         cfg.device_id = device_id;
         cfg.min_free_mb = min_free_mb;
         cfg.meta["git_commit"] = MM_GIT_COMMIT;
-        if (!config_dir.empty()) {
-            const std::pair<const char*, const char*> files[] = {
-                {"imu_mount", "imu_mount.json"}, {"policy_json", "policy.json"}, {"thresholds", "thresholds.json"}};
-            for (const auto& f : files) {
-                const std::string t = trimmed_file(config_dir + "/" + f.second);
-                if (!t.empty()) cfg.meta[f.first] = t;
-                else std::fprintf(stderr, "p7: %s/%s not found, not in meta\n", config_dir.c_str(), f.second);
-            }
+        if (!config_dir.empty() && mount_path.empty()) mount_path = config_dir + "/imu_mount.json";
+        const std::pair<const char*, std::string> files[] = {
+            {"imu_mount", mount_path},
+            {"policy_json", config_dir.empty() ? "" : config_dir + "/policy.json"},
+            {"thresholds", config_dir.empty() ? "" : config_dir + "/thresholds.json"}};
+        for (const auto& f : files) {
+            if (f.second.empty()) continue;
+            const std::string t = trimmed_file(f.second);
+            if (!t.empty()) cfg.meta[f.first] = t;
+            else std::fprintf(stderr, "p7: %s not found, not in meta\n", f.second.c_str());
         }
         cfg.on_closed = [&](const std::string& path, const std::string& reason) {
             std::printf("RIDE_CLOSED %s %s\n", path.c_str(), reason.c_str());

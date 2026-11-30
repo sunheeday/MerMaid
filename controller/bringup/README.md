@@ -199,6 +199,34 @@ su
 sh /data/home/qnxuser/mermaid/rf-log/controller/bringup/start.sh 120   # 120분. 끝: stop.sh
 ```
 
+### 고정 폴더와 모델 배포 (2026-12-01, CLOUD_PLAN C3a)
+
+예전에는 시작마다 `out/drive_<시각>/` 안에 `state/`와 `logs/`를 새로 만들어서, 자이로 바이어스·허용도·프로필·V3 승객 토큰이
+다음 시작에 이어지지 않았고 P7 세션 번호가 매번 1로 돌아가 **주행 파일 이름이 모두 `pi01-00001-…`로 겹쳤다** (서버가 두 번째부터 409).
+이제 start.sh는 고정 폴더를 쓴다 (`MERMAID_HOME`, 기본 `/data/home/qnxuser/mermaid`):
+
+```
+state/                    P1·P4·P5의 --state, P3의 --ctx-state state/ctx
+logs/rides/, session_count   P7 --dir. 처음 만들 때 예전 drive_* 폴더 수로 세션 번호를 이어 겹치지 않게 함
+deploy/releases/<id>/     release.json, FILES (sha256 크기 경로), models/, config/ (thresholds.json, policy.json)
+deploy/CURRENT, PREVIOUS  release id 한 줄
+```
+
+- 모델 보내기 (Mac에서, 차가 주행 중이면 다음 시작부터 쓰도록 놓기만 함):
+
+  ```
+  python3 ml/release.py push v029            # release id 기본값 <날짜>-<호스트>-v029. 주행 파일 model_version이 이 id
+  python3 ml/release.py status               # CURRENT, PREVIOUS, 놓인 release, session_count
+  python3 ml/release.py rollback             # CURRENT ↔ PREVIOUS
+  ```
+
+  받은 쪽(`controller/bringup/deploy.sh install`)이 크기와 sha256을 확인하고 `.part` → 이름 바꾸기 → `CURRENT` 교체. 같은 id에 다른 내용은 거부.
+- start.sh는 `deploy.sh pick`으로 `CURRENT`를 쓰고, 필수 파일이 없으면 `PREVIOUS`로 시작하며 `deploy/fallback.log`에 남긴다.
+  release가 하나도 없으면 시작하지 않는다 (예전 기본값 v007 + 저장소 문턱은 V3 문턱과 섞일 수 있어 뺐다). 손으로 정하려면 `MODELS=… CONFIG=…` 둘 다.
+- 장착값 `imu_mount.json`은 차마다 다른 하드웨어 값이라 release에 넣지 않고 저장소 `controller/config/`에 남는다 (P1, P7 `--mount`).
+- 처음 한 번: 차의 `rf-log` 저장소를 이 버전으로 맞춘 뒤 `python3 ml/release.py push v029` → `start.sh`.
+- **Pi에서 아직 확인하지 않음** (2026-12-01, Pi가 꺼져 있었음). Mac 시험: `ml/tests/test_release.py` (QNX와 같은 deploy.sh를 sh로), ctest `log_sim` (P7 `--mount`).
+
 - **#16** 예전에는 폰이 P6보다 먼저 브리지에 붙어 있으면 등록이 안 돼서 start.sh가 `0|DROP`을 직접 UART에 썼다. 이제 P6이 스스로
   시작 DROP을 1초 뒤 한 번 더 보내고, 모르는 연결(CONNECT도 HELLO도 없음)에서 줄이 오면 그 연결에 DROP한다(5초에 한 번).
   그래서 수동 쓰기는 뺐다 (P6과 같은 UART에 겹쳐 쓰면 줄이 섞일 수 있음). 확인: `p6.out`에 `line from unknown connection N`,

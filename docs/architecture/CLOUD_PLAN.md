@@ -40,9 +40,9 @@
 | P1~P7 | P1 IMU, P2~P6 제어, P7 로거, 주행 파일 (B는 Featurize / Inference / Device control / SQLite log로 묶어 그림) | `controller/qnx/p1_acq` ~ `p7_logger` | **있음** |
 | 앱 · HUD | Kotlin + Jetpack Compose, BLE-UART 브리지 | `apps/android`, `apps/hud-web`, `firmware/bridge` | **있음** |
 | P8 sync agent | 닫힌 주행 → 업로드, 받은 모델 → `deployed model`, 시작할 때 읽음 | 없음. `server/tools/collect_logs.py`(Mac이 SSH로 가져옴), `--push-calib` | **수동만** |
-| deployed model | 차의 배포 폴더, 시작할 때 읽음 | `start.sh`가 `MODELS=…/v007/models` 고정 | **없음** |
+| deployed model | 차의 배포 폴더, 시작할 때 읽음 | `~/mermaid/deploy/` + `controller/bringup/deploy.sh`, Mac에서 `ml/release.py push` (C3a, 2026-12-01) | **있음 (수동 push, Pi 미확인)** |
 | 인증 | (그림에 없음) | API 키 하나 (`MERMAID_API_KEY`) | **없음** |
-| 모델 release | A: "model releases", B: CloudFront "download model" | 없음. 배포 = `runs.py use` + 손으로 경로 수정 | **없음** |
+| 모델 release | A: "model releases", B: CloudFront "download model" | `ml/release.py build`: release.json + FILES + models/ + config/ (서버 쪽 없음) | **폴더 모양만** |
 | 실행 기록 | (그림에 없음) | `ml/runs.py`: 노트북마다 `ml/out/runs/vNNN`, Mac과 Nebius에서 번호가 겹칠 수 있음 | **로컬만** |
 
 ### 1-2. 그림 A
@@ -80,7 +80,7 @@
 
 ### 1-5. 저장소에서 찾은 확인 필요 사항
 
-- `start.sh`는 실행마다 `out/drive_<시각>/`을 만들고 `run_live.sh`는 그 안의 `state/`를 쓴다. 그러면 프로필, 허용도, 개인 보정, V3 토큰이 **다음 시작에 이어지지 않는 것으로 보인다.** P8이 쓸 고정 위치가 먼저 필요하다 (C3).
+- `start.sh`는 실행마다 `out/drive_<시각>/`을 만들고 `run_live.sh`는 그 안의 `state/`를 쓴다. 그러면 프로필, 허용도, 개인 보정, V3 토큰이 **다음 시작에 이어지지 않는 것으로 보인다.** P8이 쓸 고정 위치가 먼저 필요하다 (C3). → **2026-12-01 고침 (C3a):** 고정 `state/`·`logs/`·`deploy/`. 실제 주행 파일 3개의 ride_id가 모두 `pi01-00001-001`로 겹쳐 있던 것도 이것 때문이었다 (P7 `session_count`가 주행 폴더마다 새로 생김).
 - P4 문턱은 `--config` 폴더에서 읽는다. release에는 모델과 함께 `config/`(문턱, 정책)를 넣어야 모델과 문턱이 어긋나지 않는다.
 - 주행 파일의 `model_version`은 모델 경로에서 뽑는다 (`log_messages.hpp` `model_version_from_path`). 경로가 `deploy/releases/<id>/models`가 되면 release id가 나오도록 맞춘다.
 - Pi 4에는 RTC가 없다. NTP로 시각을 맞추기 전에는 HTTPS 인증서 검사가 실패한다. P8은 시각 확인부터 해야 한다.
