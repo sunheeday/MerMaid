@@ -65,9 +65,9 @@
 | Parquet | 주행 로그, 피처 저장 형식 | `server/parquet_db.py`: 주행 파일 → 표 7개 Parquet (B3, 2026-11-30) | **있음 (로컬)** |
 | DuckDB | FastAPI 옆 질의 엔진 | `DATABASE_URL=parquet:///DIR`로 SQL 색인과 바꿔 씀, `query` 명령 (B3) | **있음 (로컬)** |
 | PyTorch 학습 | EC2 안, 주 1회 배치 | `ml/experiments/v6`(world6), `v7`(GPU, Nebius), `export_ctx.py`(C++ 내보내기). 예약 실행·서버 연결 없음 | **실험만** |
-| 반응 라벨 | 이벤트 기록에서 만듦 | 차: `controller/common/ctx_label.*`. 서버 쪽 Python 라벨 빌더 없음 | **차만** |
+| 반응 라벨 | 이벤트 기록에서 만듦 | 차: `controller/common/ctx_label.*`, P4가 입력을 ctx `LAB_CYC`·`LAB_EV`로 남김. 서버: `server/reaction_labels.py`(주행 파일·Parquet → 촘촘한 라벨 + 토큰, C++와 같은지 시험) (C4 B, 2026-12-01) | **있음 (로컬)** |
 | CloudFront | CDN · model distribution | 없음 | **없음** |
-| Synthetic world → S3 | Claude API(prompts) → Simulator(persons · scenarios) → S3 | `ml/experiments/v6/world6.py`, `v7/world7.py`(사람·상황·반응 라벨). 사람·상황은 코드 범위에서 무작위로 뽑고 Claude 호출은 없음. S3 연결 없음 | **실험만** |
+| Synthetic world → S3 | Claude API(prompts) → Simulator(persons · scenarios) → S3 | `ml/experiments/v6/world6.py`, `v7/world7.py`(사람·상황·반응 라벨). 사람·상황 명세(`WORLD`·`HABIT` 범위, 습관, 일정)와 그것을 뽑는 코드는 설계 때 Claude에 프롬프트로 만들어 코드에 고정함. 생성할 때마다 Claude API를 부르지는 않음. S3 연결 없음 | **있음 (오프라인 · 고정 명세)** |
 | V3 문맥 토큰 | (그림에 없음. Inference 안) | 차의 `state/ctx/<승객>.ctx`. 모델이 바뀌면 요약 차원이 달라 읽지 않음 | **차만** |
 
 ### 1-4. 이전 설계와 달라진 점
@@ -293,9 +293,10 @@ s3://<버킷>/
 - `world6.py`: 기존 시뮬레이터(경로, 운전, trip.bin, C++ featurize) 위에 사람과 상황을 얹는다. 시각 과제 5상태(K(t) 배율), 개입 효과(장치별 누적 속도 배율, MISC를 장치 순서대로 다시 계산), 상황 의존 습관(더위·고속·화면·게임, 익숙해짐, 기분), 일정(출퇴근형/불규칙형, 재탑승 시 S 잔류), 펌프질 운전자. 라벨은 MISC y_k와 반응 라벨 Y/W(장치 3개, 켜기 전 5분 = 1)를 world가 직접 만든다.
 - `world7.py`: 사람마다 문턱 집합 m개(모드), 어느 모드인지는 관측 가능한 상황(route, rough, hot, rear)이 정함. 배열(blocked / run / iid), 이력 길이, 모드 간 차, drift를 바꿀 수 있다.
 - `make_world6.py`: `base`(사람 단위), `fleet`(차 단위) world 생성 → npz.
-- **지금 world 코드에는 Claude API 호출이 없다.** 사람과 상황은 `WORLD`, `HABIT` 딕셔너리의 범위에서 무작위로 뽑는다.
+- **Claude의 몫 (지금):** 사람·상황 명세(`WORLD`, `HABIT` 딕셔너리의 범위, 습관, 일정 유형)와 거기서 뽑아 쓰는 world 코드는 설계 때 Claude에 프롬프트를 넣어 만들었다 (2026-12-03 사용자 확인). 그래서 그림의 "Claude scenario → Python simulator"는 지금도 맞다. 다만 Claude는 오프라인에서 한 번 명세를 만든 것이고, world를 만들 때마다 API를 부르지는 않는다. 사람과 상황은 그 고정 명세의 범위에서 무작위로 뽑는다.
+- 아래 1~5는 이것을 **배치마다 Claude API로 새 명세를 받는 자동 경로**로 넓히는 일이다 (선택, D-14).
 
-**그림대로 만들 것: Claude가 prompts로 persons · scenarios를 만든다.**
+**넓힐 것: 배치마다 Claude가 prompts로 persons · scenarios를 만든다.**
 1. **스키마:** 사람 명세(MSSQ, 시각 과제 성향, 장치별 문턱과 모드별 δ, 습관 계수, 일정 유형, 개입 효과 크기)와 상황 명세(경로 구성, 운전자 성향, 실내 온도, 좌석, 탑승 시각)를 JSON 스키마로 정한다. 값의 허용 범위는 지금 `WORLD`·`HABIT`·world7 인자 범위를 그대로 옮긴다 (A3의 `bounds.json`과 같은 역할).
 2. **생성:** Claude에게 "어떤 사람들이 어떤 상황에서 타는가"를 자연어 설정과 스키마로 주고, 사람 N명·상황 M개를 구조화 출력(JSON)으로 받는다. 검사기가 범위 밖 값과 스키마 위반을 거른다. Claude는 탑승 샘플(100 Hz 값)을 만들지 않는다. 물리·라벨 계산은 world 코드가 한다.
 3. **시뮬레이션:** `world6/7`이 명세를 받아 사람별 탑승 기록(trip → featurize → 피처 + MISC + 반응 라벨)을 만든다. 지금은 명세를 무작위로 뽑으므로, "명세 파일을 읽어 쓰는" 입력 경로를 더한다.
