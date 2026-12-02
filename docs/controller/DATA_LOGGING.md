@@ -335,6 +335,8 @@ struct LogGps {            // #18
 | `SAFE_CLEAR` (12) | P5 | DEV_SYNC가 돌아와 해제 | `{"held"}`: 잡아 둔 ON 개수 |
 | `HELD_ON` (13) | P5 | 안전 OFF 중 잡아 둔 ON을 해제 뒤 적용 | `{"device","tier"}` |
 | `RISK_OUT` (14) | P6 | Pi → 앱으로 M10 RISK가 나감 (10초마다, #19) | `{"conn","p":[p2,p3,p4,p5,p6]}` (보낸 그대로 소수 2자리) |
+| `LAB_CYC` (15) | P4 | V3(response3)일 때 주기·승객마다: 이번 결정 전에 장치를 켤 수 있었나 (토큰 라벨러 입력). sender = 승객 폰 | `{"seq","t","ok":[fan,ambient,dots]}` (0/1, t는 RISK의 t 그대로) |
+| `LAB_EV` (16) | P4 | V3일 때 라벨러에 넣은 켜기·끄기. 정책 자동은 그 주기의 t, 사람(OVR)은 마지막 주기의 t. sender = 누구 몫 (사람: 누른 승객, dots면 폰 주인 / 자동: dots면 폰 주인, 공용 장치면 빈 값) | `{"t","dev":0~2,"on","user"}` |
 
   - 번호는 바꾸지 않고 뒤에만 붙인다. kind는 표 구조를 바꾸지 않으므로 `schema_version`을 올리지 않는다(읽는 쪽은 모르는 kind를 건너뛰면 된다).
     `schema_version` 2는 `gps` 표 때문이다 (§6-5).
@@ -412,7 +414,7 @@ CREATE TABLE decision (
   PRIMARY KEY (seq, device)
 );
 CREATE TABLE ctx   (mono_ns INTEGER NOT NULL, t REAL, sender TEXT NOT NULL, kind TEXT NOT NULL, value TEXT);
--- kind: HELLO BYE SCR OVR PROF CONNECT DISCONNECT INT PROF_OUT DROP REJECT SAFE_OFF SAFE_CLEAR HELD_ON RISK_OUT (§6-2 표). t NULL = 주행 시작 전
+-- kind: HELLO BYE SCR OVR PROF CONNECT DISCONNECT INT PROF_OUT DROP REJECT SAFE_OFF SAFE_CLEAR HELD_ON RISK_OUT LAB_CYC LAB_EV (§6-2 표). t NULL = 주행 시작 전
 CREATE TABLE label (mono_ns INTEGER NOT NULL, t REAL, phone TEXT NOT NULL, misc INTEGER NOT NULL CHECK (misc BETWEEN 0 AND 10));
 CREATE TABLE health(mono_ns INTEGER NOT NULL, t REAL, key TEXT NOT NULL, value REAL NOT NULL);
 -- health key: ring_overrun, queue_drop, hold_samples (주행을 닫을 때), sample_rate_hz (1분마다), samples_paused
@@ -549,6 +551,16 @@ CREATE TABLE event (id INTEGER PRIMARY KEY, ride_id TEXT, t REAL, sender TEXT, k
 - 질의: `python -m server.parquet_db query "SELECT phone, count(*) FROM cycles GROUP BY phone" [--dir DIR] [--csv]`, 코드에서는 `ParquetDB(DIR).query(sql)` → pyarrow 표.
 - 실차 주행 3개 (2026-11-21·23): 53분 주행 SQLite 9.1 MB → Parquet 3.9 MB, 변환 0.7 s, 100 Hz 원본 31만 행 전체 질의 21 ms. 10초 기록은 SQL 색인과 같다.
 - 아직 없는 것: S3 `parquet/` 사본 (B1에서 `aws s3 sync`), 바뀌는 상태(기기·release) DB (D-6, C1·C2와 함께).
+
+#### 9-1-2. 반응 라벨 빌더 (그림 B, `server/reaction_labels.py`)
+
+`docs/architecture/CLOUD_PLAN.md` C4 B. V3 차의 P4는 토큰 라벨러(`controller/common/ctx_label.cpp`)에 넣는 것을 그대로 ctx `LAB_CYC`·`LAB_EV`로 남긴다 (§6-2). 서버는 그 줄만으로 차와 같은 규칙(양성·음성·제외 사건, 앵커, horizon 300 s, quick_off 30 s, after_off 120 s)을 다시 돌린다. 자격(꺼져 있고 게이트가 열림)과 자동 명령의 몫은 다른 표에서 다시 만들 수 없어서 이렇게 했다.
+
+- `python -m server.reaction_labels RIDE.sqlite …` 또는 `--dir PARQUET [--ride ID] [--out labels.parquet]` (`DATABASE_URL=parquet://`도 됨). 출력은 덮어쓰지 않는다.
+- 촘촘한 라벨 (학습용, world6의 Y/W와 같은 뜻): 승객·주기·장치마다 `y`, `w`, `why` = `pos`(t ≤ 양성 켜기 ≤ t + 300 s), `neg`(자동 켜짐을 30 s 안에 끈 사건의 앵커), `clean`(5분 안에 켜기 없음, 끈 뒤 2분 지남, 주행 끝 5분 전보다 앞), 빈 값(답이 분명하지 않음 → `w` 0).
+- 토큰 (`pick`): 차의 `Labeler::picks`와 같다. 무작위 음성만 다르다 (차는 `std::shuffle`, 서버는 ride_id 시드의 numpy). 시험: `server/tests/test_reaction_labels.py`가 무작위 주행 300개를 `controller/tools/ctx_label_replay`(같은 C++ 라벨러)에도 넣어 양성·음성 사건 몫이 같고 무작위 음성이 같은 clean 후보 안인지 본다. `controller/tests/ctx_sim_test.py`는 P7까지 돌려 주행 파일로 고른 토큰이 P4의 것과 (장치, 라벨)별로 같은지 본다.
+- P4 → P7 전송이 시간 초과(2 ms)로 빠지면 그 줄은 없다 (`log_fail`로 셈). 그때는 서버 라벨이 차와 조금 다를 수 있고, 학습은 서버 라벨을 쓴다.
+- V1(misc5) 주행과 이 변경 전 주행에는 LAB 줄이 없어 빠진다.
 
 ### 9-2. API v1 (모든 요청에 `X-API-Key` 헤더)
 

@@ -32,6 +32,8 @@ add_library(mmctx STATIC common/ctx_model.cpp common/ctx_label.cpp common/ctx_hi
 target_link_libraries(mmctx PUBLIC mmcommon)
 add_executable(ctx_check tools/ctx_check.cpp)
 target_link_libraries(ctx_check mmctx)
+add_executable(ctx_label_replay tools/ctx_label_replay.cpp)
+target_link_libraries(ctx_label_replay mmctx)
 
 enable_testing()
 add_executable(test_ctx tests/test_ctx.cpp)

@@ -16,6 +16,8 @@
 // 확률 5칸의 뜻은 thresholds.json "kind" (misc5 V1 / response3 V3). RISK의 subtype이 다르면 그 주기는 정책에 쓰지 않는다.
 // response3이면 V3 문맥 토큰 라벨도 여기서 고른다 (ctx_label.hpp): 주기마다 승객별 장치 자격(can_turn_on), 자동 명령,
 // 승객 OVR을 기록하고, RIDE_END에 고른 결과를 P3의 TOKENS 요청에 회신한다 (P3가 그 주기의 요약 e로 토큰을 저장).
+// 라벨러에 넣은 것은 그대로 P7에도 LOG_CTX로 남긴다: 주기·승객마다 LAB_CYC, 켜기·끄기마다 LAB_EV (서버의 라벨 빌더
+// server/reaction_labels.py가 같은 규칙으로 다시 고른다. DATA_LOGGING §6-2).
 // --once + response3이면 TOKENS에 회신한 뒤 끝낸다.
 #include <algorithm>
 #include <cmath>
@@ -250,12 +252,6 @@ int main(int argc, char** argv) {
             if (d == proto::kDeviceDisplay) return ctx::kAmbient;
             return pol.tier_of(d) == 3 ? ctx::kDots : -1;  // 폰 화면 (Tier 3)
         };
-        auto ctx_auto = [&](const std::vector<Command>& cs, double t) {
-            for (const Command& c : cs) {
-                const int j = ctx_device(c.device);
-                if (j >= 0) lab.on_auto(t, j, c.device, c.on);
-            }
-        };
 
         FILE* log = nullptr;
         if (!log_path.empty()) {
@@ -288,6 +284,39 @@ int main(int argc, char** argv) {
             }
             m.mono_ns = ipc::now_ns();
             if (!p7.send(&m, sizeof m)) log_fail++;
+        };
+
+        // 라벨러 입력을 P7에도 (V3). 시각은 %.17g로 그대로 (서버가 같은 값으로 고르게)
+        auto log_ctx = [&](const std::string& sender, msg::CtxKind kind, const std::string& value) {
+            msg::LogCtx m;
+            m.mono_ns = ipc::now_ns();
+            msg::copy_id(m.sender, sender);
+            m.kind = kind;
+            msg::copy_text(m.value, value);
+            if (!p7.send(&m, sizeof m)) log_fail++;
+        };
+        auto num = [](double x) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.17g", x);
+            return std::string(b);
+        };
+        auto lab_cycle = [&](uint64_t seq, double t, const std::string& who, const bool ok[ctx::kDevices]) {
+            lab.record_cycle(seq, t, who, ok);
+            log_ctx(who, msg::CtxKind::LAB_CYC, "{\"seq\":" + std::to_string(seq) + ",\"t\":" + num(t) + ",\"ok\":[" +
+                    (ok[0] ? "1," : "0,") + (ok[1] ? "1," : "0,") + (ok[2] ? "1]}" : "0]}"));
+        };
+        auto lab_event = [&](double t, int j, const std::string& who, bool on, bool user) {
+            if (user) lab.on_user(t, who, j, on);
+            else lab.on_auto(t, j, who, on);
+            const std::string w = user || j == ctx::kDots ? who : std::string();  // 공용 장치의 자동은 누구 몫도 아님
+            log_ctx(w, msg::CtxKind::LAB_EV, "{\"t\":" + num(t) + ",\"dev\":" + std::to_string(j) + ",\"on\":" +
+                    (on ? "1" : "0") + ",\"user\":" + (user ? "1}" : "0}"));
+        };
+        auto ctx_auto = [&](const std::vector<Command>& cs, double t) {
+            for (const Command& c : cs) {
+                const int j = ctx_device(c.device);
+                if (j >= 0) lab_event(t, j, c.device, c.on, false);
+            }
         };
 
         ipc::Server srv(msg::kNameP4);
@@ -346,7 +375,7 @@ int main(int argc, char** argv) {
                             if (kv.first == "default" || kv.first.empty()) continue;
                             const bool ok[ctx::kDevices] = {pol.can_turn_on(proto::kDeviceAirflow),
                                                             pol.can_turn_on(proto::kDeviceDisplay), pol.can_turn_on(kv.first)};
-                            lab.record_cycle(r.seq, r.t, kv.first, ok);
+                            lab_cycle(r.seq, r.t, kv.first, ok);
                         }
                     cs = pol.on_risk(r.t, risk);
                     if (v3) ctx_auto(cs, r.t);
@@ -432,7 +461,7 @@ int main(int argc, char** argv) {
                 const std::string dev = id_of(m.device);
                 if (v3) {
                     const int j = ctx_device(dev);  // 폰 dots는 그 폰 주인의 것, 공용 기기는 누른 사람
-                    if (j >= 0) lab.on_user(last_t, j == ctx::kDots ? dev : id_of(m.sender), j, m.on != 0);
+                    if (j >= 0) lab_event(last_t, j, j == ctx::kDots ? dev : id_of(m.sender), m.on != 0, true);
                 }
                 cmds += emit(pol.on_override(last_t, id_of(m.sender), dev, m.on != 0), last_t);
                 saves += static_cast<uint64_t>(st.save_dirty(pol));

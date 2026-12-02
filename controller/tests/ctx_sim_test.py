@@ -9,6 +9,8 @@
 - 주행 1: 승객 phone-a의 과거 토큰이 없어 h = 0. 주행 끝에 P4가 고른 토큰을 P3가 state/ctx/phone-a.ctx에 저장
 - 주행 2: 같은 상태 폴더로 다시. P3가 주행 1의 토큰으로 h를 계산(로그 "phone-a history N tokens", N > 0)하고 토큰을 더 붙인다
 - 확인: RISK가 response3 형식(앞 3칸 확률, 뒤 2칸 NaN), 정책이 그 주기를 썼는지(risk_kind_skip 없음), 토큰 수와 파일 내용
+- 주행 1은 P7도 돌려 주행 파일을 남기고, 서버의 반응 라벨 빌더(server/reaction_labels.py)가 그 파일의 LAB_CYC·LAB_EV로
+  고른 토큰이 P4가 고른 것과 같은지 본다 (장치·라벨별 개수. 무작위 음성의 주기는 차와 서버가 다를 수 있다)
 """
 import csv
 import json
@@ -29,6 +31,7 @@ MODELS = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else ""
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RIDE_S = 720  # 끝 5분은 음성 후보에서 빠지므로 7분 이상
 SPEED = 40
+RING = f"/mmcx{os.getpid()}"
 KIND = json.load(open(os.path.join(MODELS, "models.json"))).get("kind") if MODELS and os.path.exists(os.path.join(MODELS, "models.json")) else ""
 
 
@@ -53,7 +56,7 @@ def read_ctx(path):
     return {"de": de, "rides": rides, "tokens": toks, "size_ok": off == len(b)}
 
 
-def ride(tmp, env, cfg, state, trip, k):
+def ride(tmp, env, cfg, state, trip, k, logs=None):
     procs = {}
 
     def start(name, *args):
@@ -62,11 +65,16 @@ def ride(tmp, env, cfg, state, trip, k):
 
     log = os.path.join(tmp, f"cycles_{k}.csv")
     try:
+        if logs:  # 주행 파일 (P7이 먼저 떠 있어야 P4의 첫 줄부터 남는다)
+            p7 = start("p7_logger", "--dir", logs, "--config", cfg, "--mount", os.path.join(cfg, "imu_mount.json"),
+                       "--ring", RING, "--device-id", "sim01", "--min-free-mb", "1", "--once")
+            check(p7.wait_log("logging to", 0, 10), f"ride {k}: P7 up")
         start("p4_policy", "--config", cfg, "--state", state, "--log", log, "--hud", "--phone", "phone-a:20:1.0", "--once")
         p3 = start("p3_infer", "--models", MODELS, "--ctx-state", os.path.join(state, "ctx"), "--once")
         check(p3.wait_log(r"ctx_(gru|attn|xattn) model loaded", 0, 10), f"ride {k}: P3 loaded the context model")
         start("p2_feat", "--once")
-        start("p1_acq", trip, "--speed", str(SPEED), "--timeout-ms", "1000", "--ring", "none")  # Mac이 바쁠 때도 (실시간 OS 아님)
+        start("p1_acq", trip, "--speed", str(SPEED), "--timeout-ms", "1000",  # Mac이 바쁠 때도 (실시간 OS 아님)
+              "--ring", RING if logs else "none")
         for n, pr in procs.items():
             try:
                 rc = pr.p.wait(RIDE_S / SPEED + 30)
@@ -80,11 +88,31 @@ def ride(tmp, env, cfg, state, trip, k):
     return procs, rows
 
 
+def server_labels(logs, c1):
+    """주행 1의 파일 → 서버 라벨 빌더 → P4가 고른 토큰과 같은 (장치, 라벨) 개수"""
+    rides = sorted(f for f in os.listdir(os.path.join(logs, "rides")) if f.endswith(".sqlite")) \
+        if os.path.isdir(os.path.join(logs, "rides")) else []
+    check(len(rides) == 1, f"ride 1: one ride file ({rides})")
+    if not rides or not c1:
+        return
+    sys.path.insert(0, REPO)
+    from server import reaction_labels as rl
+    r = rl.from_ride_file(os.path.join(logs, "rides", rides[0]))
+    n_cyc = len(r.cycles.get("phone-a", []))
+    check(n_cyc >= RIDE_S // 10 - 1 and list(r.cycles) == ["phone-a"], f"ride file: LAB_CYC for phone-a ({n_cyc})")
+    dense, picks = rl.label(r)
+    car = sorted((d, lab) for _, d, lab in c1["tokens"])
+    srv = sorted((d, lab) for _, _, d, lab in picks)
+    check(car == srv, f"server labels: tokens (device, label) car {car} vs server {srv}")
+    n = {k: sum(1 for x in dense if x["why"] == k) for k in ("pos", "neg", "clean")}
+    print(f"server labels: {len(r.events)} events, dense pos {n['pos']} neg {n['neg']} clean {n['clean']}, tokens {picks}")
+
+
 def main():
     if not MODELS or not os.path.exists(os.path.join(MODELS, "models.json")):
         print("usage: ctx_sim_test.py <build> <ctx_gru / ctx_attn / ctx_xattn model dir>")
         return 2
-    for b in ("p1_acq", "p2_feat", "p3_infer", "p4_policy"):
+    for b in ("p1_acq", "p2_feat", "p3_infer", "p4_policy", "p7_logger"):
         if not os.path.exists(os.path.join(BUILD, b + "_sim")):
             print(f"missing {BUILD}/{b}_sim (cmake --build 먼저)")
             return 2
@@ -103,7 +131,8 @@ def main():
     ctx_file = os.path.join(state, "ctx", "phone-a.ctx")
     try:
         # ---- 주행 1 ----
-        procs, rows = ride(tmp, env, cfg, state, trip, 1)
+        logs = os.path.join(tmp, "logs")
+        procs, rows = ride(tmp, env, cfg, state, trip, 1, logs)
         s3, s4 = stats_of(procs["p3_infer"], "p3"), stats_of(procs["p4_policy"], "p4")
         n_cyc = RIDE_S // 10
         check(s3.get("kind") == KIND and s3.get("cycles", 0) >= n_cyc - 1, f"ride 1: P3 cycles {s3}")
@@ -124,6 +153,7 @@ def main():
             check(devs == [0, 1, 2], f"ride 1: tokens for fan, ambient and dots ({devs})")
             print(f"ride 1: {len(c1['tokens'])} tokens, positives {sum(l for _, _, l in c1['tokens'])}, "
                   f"infer max {s3.get('infer_ms_max')} ms, commands {s4.get('commands')}")
+        server_labels(logs, c1)
 
         # ---- 주행 2: 지난 토큰으로 문맥 ----
         procs, rows = ride(tmp, env, cfg, state, trip, 2)

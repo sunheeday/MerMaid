@@ -66,6 +66,8 @@ enum class CtxKind : uint8_t {
     SAFE_CLEAR = 12, // P5: DEV_SYNC가 돌아와 안전 OFF 해제
     HELD_ON = 13,    // P5: 안전 OFF 중에 잡아 둔 ON을 해제 뒤 적용
     RISK_OUT = 14,   // C → 앱으로 나간 M10 RISK (#19)
+    LAB_CYC = 15,    // P4 (V3): 라벨러에 넣은 주기 하나. sender 승객, {"seq","t","ok":[fan,ambient,dots]} (자격)
+    LAB_EV = 16,     // P4 (V3): 라벨러에 넣은 켜기·끄기. sender 누구 몫(공용 자동은 ""), {"t","dev","on","user"}
 };
 
 struct LogCtx {
@@ -110,6 +112,8 @@ inline const char* ctx_kind_name(CtxKind k) {
         case CtxKind::SAFE_CLEAR: return "SAFE_CLEAR";
         case CtxKind::HELD_ON: return "HELD_ON";
         case CtxKind::RISK_OUT: return "RISK_OUT";
+        case CtxKind::LAB_CYC: return "LAB_CYC";
+        case CtxKind::LAB_EV: return "LAB_EV";
     }
     return "?";
 }
