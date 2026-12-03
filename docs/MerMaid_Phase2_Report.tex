@@ -820,11 +820,11 @@ M10 {"t":"RISK","p":[0.99,0.86,0.55,0.03,0.00]}
 \begin{figure*}[!t]
 \centering
 \setlength{\tabcolsep}{0.006\textwidth}
-\begin{tabular}{ccccc}
-\includegraphics[height=2.55in]{report_figs/app_icon.jpg} & \includegraphics[height=2.55in]{report_figs/app_home.jpg} & \includegraphics[height=2.55in]{report_figs/app_dashboard.jpg} & \includegraphics[height=2.55in]{report_figs/app_cue_stopwatch.jpg} & \includegraphics[height=2.55in]{report_figs/app_cue_chat.jpg}\\[-1pt]
-\footnotesize (a) & \footnotesize (b) & \footnotesize (c) & \footnotesize (d) & \footnotesize (e)
+\begin{tabular}{cccc}
+\includegraphics[height=2.75in]{report_figs/app_icon.jpg} & \includegraphics[height=2.75in]{report_figs/app_home.jpg} & \includegraphics[height=2.75in]{report_figs/app_dashboard.jpg} & \includegraphics[height=2.75in]{report_figs/app_cue_stopwatch.jpg}\\[-1pt]
+\footnotesize (a) & \footnotesize (b) & \footnotesize (c) & \footnotesize (d)
 \end{tabular}
-\caption{\label{fig:app}The Android passenger application on a phone, with its interface text translated into English: (a) the application on the home screen; (b) Home after connecting to the vehicle, with the state of each tier and the switches for manual override; (c) Dashboard, with the interventions of this ride, the sickness risk predicted by the controller (MISC $\geq$ 3, 4, and 5) over the last 30 minutes, and the connection state; (d), (e) Tier 3 visual motion cues, drawn as dots at the screen edges over other applications (a stopwatch and a messaging app, with names blurred).}
+\caption{\label{fig:app}The Android passenger application on a phone, with its interface text translated into English: (a) the application on the home screen; (b) Home after connecting to the vehicle, with the state of each tier and the switches for manual override; (c) Dashboard, with the interventions of this ride, the sickness risk predicted by the controller (MISC $\geq$ 3, 4, and 5) over the last 30 minutes, and the connection state; (d) Tier 3 visual motion cues, drawn as dots at the screen edges over another application (a stopwatch).}
 \end{figure*}
 
 \subsubsection{Android application}
@@ -1263,7 +1263,7 @@ The risk form of the model (FR-03) is the part that can be checked against peopl
 \hline
 UC-1 & First ride of a new passenger & FR-05, FR-07, FR-03 & (1) The passenger installs the application and grants the permissions. (2) The passenger answers the MSSQ questionnaire. (3) The phone pairs with the bridge and sends \texttt{HELLO} and its profile. (4) The controller predicts for this phone with the profile and, for the in-context model, with an empty history. (5) Home shows that the phone is connected and the state of each tier. & Bridge check tool with a phone; \texttt{rf\_sim} & Fig.~\ref{fig:app}(a), (b)\\
 \hline
-UC-2 & Automatic escalation & FR-02, FR-03, FR-04, FR-06 & (1) Motion accumulates during the ride. (2) The airflow output stays above its threshold for 10 s and the airflow icon turns on. (3) After 1 min above its threshold and with the display on, the ambient glow follows. (4) After 2 min, with the screen on and attention set, the visual cues appear on the phone over the current application. & \texttt{pipeline\_rf\_sim}; demonstration & Fig.~\ref{fig:hud}(b); Fig.~\ref{fig:app}(d), (e)\\
+UC-2 & Automatic escalation & FR-02, FR-03, FR-04, FR-06 & (1) Motion accumulates during the ride. (2) The airflow output stays above its threshold for 10 s and the airflow icon turns on. (3) After 1 min above its threshold and with the display on, the ambient glow follows. (4) After 2 min, with the screen on and attention set, the visual cues appear on the phone over the current application. & \texttt{pipeline\_rf\_sim}; demonstration & Fig.~\ref{fig:hud}(b); Fig.~\ref{fig:app}(d)\\
 \hline
 UC-3 & Manual override & FR-04, FR-05, FR-09 & (1) The passenger turns a device off with its switch within 30 s of activation. (2) The device goes off and a 5-minute cooldown starts. (3) Its tolerance rises and the event is logged as a negative reaction. (4) Turning a device on by hand is logged as a positive reaction and appears as ``By me'' in the history. & \texttt{test\_policy}, \texttt{log\_rf\_sim} & Fig.~\ref{fig:hud}; Fig.~\ref{fig:app}(b), (c)\\
 \hline
@@ -1286,7 +1286,7 @@ UC-10 & Turn ahead in the demonstration & FR-01, FR-04, FR-07 & (1) The presente
 
 \subsection{Use Cases}
 
-Table~\ref{tab:t25} lists the use cases the implementation supports. For each, it gives the requirements it satisfies, the steps by which a passenger or the system uses the function, the test or run that exercises it, and the screenshot that shows it. The use cases that a passenger sees are shown in the screenshots of Section IV. Fig.~\ref{fig:app}(a) and (b) show the first connection of UC-1. Fig.~\ref{fig:hud}(b) and Fig.~\ref{fig:app}(d) and (e) show the three tiers of UC-2 on the vehicle display and on two phones. The switches in Fig.~\ref{fig:hud} and Fig.~\ref{fig:app}(b) are the manual override of UC-3, and the history in Fig.~\ref{fig:app}(c) lists the resulting reactions as ``By me''. Fig.~\ref{fig:hw} and Fig.~\ref{fig:hud}(b) show the turn input of UC-10. UC-4 to UC-9 run between the controller, the hub, and the training side and have no screen of their own; they are checked by the tests and runs named in the table.
+Table~\ref{tab:t25} lists the use cases the implementation supports. For each, it gives the requirements it satisfies, the steps by which a passenger or the system uses the function, the test or run that exercises it, and the screenshot that shows it. The use cases that a passenger sees are shown in the screenshots of Section IV. Fig.~\ref{fig:app}(a) and (b) show the first connection of UC-1. Fig.~\ref{fig:hud}(b) and Fig.~\ref{fig:app}(d) show the three tiers of UC-2 on the vehicle display and on the phone. The switches in Fig.~\ref{fig:hud} and Fig.~\ref{fig:app}(b) are the manual override of UC-3, and the history in Fig.~\ref{fig:app}(c) lists the resulting reactions as ``By me''. Fig.~\ref{fig:hw} and Fig.~\ref{fig:hud}(b) show the turn input of UC-10. UC-4 to UC-9 run between the controller, the hub, and the training side and have no screen of their own; they are checked by the tests and runs named in the table.
 
 \subsection{Limitations and Remaining Work}
 
