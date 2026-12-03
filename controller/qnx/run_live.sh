@@ -12,6 +12,7 @@
 #   ACCEL_CAL=F    가속도 센서 오차 보정 파일 (6면 측정 결과, 기본 없음 = 보정 안 함, DATA_LOGGING.md §4-3)
 #   XSLOPE=1       P2가 ay에서 횡단 경사를 GPS로 빼고 1초 기록을 <out>/p2_xslope.csv에 (기본 꺼짐, FEATURES.md)
 #   XSLOPE_WINDOW=S  그 창 길이 [초] (기본 30)
+#   CONFIG=DIR     P4 정책 설정 폴더 (기본 controller/config. V3 모델은 thresholds.json kind response3인 폴더)
 # 시작 순서: P6 → P5 → P7 로거 → P4 → P3 → P2 → P1. LIVE는 센서 오류 뒤 새 주행이 이어질 수 있어서
 # P2~P4를 --once 없이 띄운다. 상태(state/)는 지우지 않는다 (자이로 바이어스, 허용도, 프로필이 이어짐).
 B=${BUILD:-build}
@@ -39,10 +40,11 @@ if [ "${P7:-1}" != "0" ] && [ -x "$B/p7_logger" ]; then
     $B/p7_logger --dir "${LOGS:-$HOME/mermaid/logs}" --config controller/config > "$out/p7.out" 2>&1 &
     p7pid=$!
 fi
-$B/p4_policy --config controller/config --state "$out/state" --log "$out/cycles.csv" $rf4 > "$out/p4.out" 2> "$out/p4.err" &
+$B/p4_policy --config "${CONFIG:-controller/config}" --state "$out/state" --log "$out/cycles.csv" $rf4 > "$out/p4.out" 2> "$out/p4.err" &
 pids="$pids $!"
 [ "$rf4" = "--rf" ] && sleep 2  # P6이 기억해 둔 SCR·PROF가 P4에 닿을 때까지
-$B/p3_infer --models "$MODELS" --vehicle-type "$vt" > "$out/p3.out" 2> "$out/p3.err" &
+# V3(ctx_gru): 승객별 과거 토큰은 state/ctx (V1 모델이면 P3가 쓰지 않음)
+$B/p3_infer --models "$MODELS" --ctx-state "$out/state/ctx" --vehicle-type "$vt" > "$out/p3.out" 2> "$out/p3.err" &
 pids="$pids $!"
 xs=""; [ -n "$XSLOPE" ] && [ "$XSLOPE" != "0" ] && xs="--xslope --xslope-log $out/p2_xslope.csv"
 [ -n "$xs" ] && [ -n "$XSLOPE_WINDOW" ] && xs="$xs --xslope-window $XSLOPE_WINDOW"
@@ -56,7 +58,7 @@ acal=""; [ -n "$ACCEL_CAL" ] && acal="--accel-cal $ACCEL_CAL"
 echo "LIVE: Ctrl-C to end the ride"
 $B/p1_acq --live --i2c "${I2C:-/dev/i2c1}" --state "$out/state" $fake $dur $lvl $acal > "$out/p1.out" 2> "$out/p1.err"
 r1=$?
-sleep 1  # RIDE_END가 P2 → P3 → P4로 지나가게
+sleep 2  # RIDE_END가 P2 → P3 → P4로 지나가고, V3면 P3가 주행 토큰을 저장하게
 for p in $pids; do kill "$p" 2>/dev/null; done
 if [ -n "$p7pid" ]; then
     sleep 2  # P7은 RIDE_END 뒤 2초 동안 늦은 로그를 받고 주행 파일을 닫는다
