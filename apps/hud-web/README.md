@@ -1,7 +1,7 @@
 # MerMaid 화면 UI (웹) — 차량 디스플레이 · HUD · 탑승객 앱 v0.2 (PRD 단계 S8)
 
 기준: 이 저장소의 `protocol/` (PROTOCOL.md · uuids.json · constants.json · messages.schema.json)과 `docs/controller/RF_MESSAGES.md` (RF P5·P6, `feat/rf-p5-p6`).
-화면 규격: [`docs/proposal/ui/MerMaid_화면정의서_v0.2.pdf`](../../docs/proposal/ui/MerMaid_화면정의서_v0.2.pdf) · 요구사항: [`docs/proposal/ui/MerMaid_요구사항정의서_v0.1.pdf`](../../docs/proposal/ui/MerMaid_요구사항정의서_v0.1.pdf)
+화면 규격: [`docs/ui/MerMaid_화면정의서_v0.2.pdf`](../../docs/ui/MerMaid_화면정의서_v0.2.pdf) · 요구사항: [`docs/ui/MerMaid_요구사항정의서_v0.1.pdf`](../../docs/ui/MerMaid_요구사항정의서_v0.1.pdf)
 실제 탑승객 앱(Android, 타 앱 위 오버레이·백그라운드)은 [`apps/android/`](../android/README.md).
 
 ## 실행

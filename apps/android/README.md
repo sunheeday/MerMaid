@@ -1,6 +1,6 @@
 # MerMaid 탑승객 앱 (Android) v0.2
 
-기준 문서: [요구사항정의서](../../docs/proposal/ui/MerMaid_요구사항정의서_v0.1.pdf) (MM-REQ-001) · [화면정의서](../../docs/proposal/ui/MerMaid_화면정의서_v0.2.pdf) (MM-UI-001)
+기준 문서: [요구사항정의서](../../docs/ui/MerMaid_요구사항정의서_v0.1.pdf) (MM-REQ-001) · [화면정의서](../../docs/ui/MerMaid_화면정의서_v0.2.pdf) (MM-UI-001)
 프로토콜: GitHub `sunheeday/MerMaid` `protocol/` v1 (브랜치 `feat/rf-p5-p6`)
 
 차에 타면 앱을 열지 않아도 차량 컨트롤러와 자동으로 연결되어 **백그라운드에 상주**하고, Tier 3 명령이 오면
