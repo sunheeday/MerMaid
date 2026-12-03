@@ -294,7 +294,9 @@ Training runs on a development PC (Python, LightGBM). The trained model files ar
 .
 ├── README.md
 ├── docs/                    # documents
-│   ├── proposal/            # Phase 2 proposal, requirements and screen definitions (ui/)
+│   ├── MerMaid_Phase2_Report.tex  # final paper (LaTeX, IEEE); figures in report_figs/, PDF next to it
+│   ├── Phase2_Mermaid_proposal_261110.pdf  # Phase 2 proposal
+│   ├── ui/                  # requirements and screen definitions
 │   ├── architecture/        # SPEC.md, ARCHITECTURE.html (built by make_architecture.py)
 │   ├── controller/          # RF_MESSAGES.md, DATA_LOGGING.md (controller-side designs)
 │   └── ml/                  # DATASETS.md, REALDATA.md

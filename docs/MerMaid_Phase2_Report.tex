@@ -1,0 +1,1357 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\setmonofont{texgyrecursor}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{url}
+\urlstyle{same}
+
+\lstset{basicstyle=\fontsize{6.3}{7.25}\selectfont\ttfamily,columns=fixed,basewidth=0.6em,
+  keepspaces=true,breaklines=true,breakindent=18.9pt,xleftmargin=3.1pt,
+  showstringspaces=false,upquote=false,aboveskip=3pt,belowskip=3pt}
+
+% bold run-in heading of each requirement (FR-xx, NFR-xx)
+\newcommand{\FRhead}[1]{\par\noindent\textbf{#1}\par}
+
+\begin{document}
+\renewcommand{\IEEEkeywordsname}{Keywords}
+
+\title{An RTOS-Based Agentic System for Proactive Car Sickness Intervention\\
+{\large Group: MerMaid}}
+
+\author{
+\IEEEauthorblockN{Seunghee Kim}
+\IEEEauthorblockA{\textit{Dept. of Information Systems}\\
+\textit{Hanyang University}\\
+Seoul, Republic of Korea\\
+ksh0401@hanyang.ac.kr}
+\and
+\IEEEauthorblockN{Yookyung Jung}
+\IEEEauthorblockA{\textit{Dept. of Information Systems}\\
+\textit{Hanyang University}\\
+Seoul, Republic of Korea\\
+diesel2580@hanyang.ac.kr}
+\and
+\IEEEauthorblockN{Junmin Lee}
+\IEEEauthorblockA{\textit{Dept. of Information Systems}\\
+\textit{Hanyang University}\\
+Seoul, Republic of Korea\\
+junemin03@hanyang.ac.kr}
+\and
+\IEEEauthorblockN{Hyeokjin Lee}
+\IEEEauthorblockA{\textit{Dept. of Information Systems}\\
+\textit{Hanyang University}\\
+Seoul, Republic of Korea\\
+dlgurwls0529@hanyang.ac.kr}
+}
+
+\maketitle
+
+\begin{abstract}
+As electric and autonomous vehicles turn the car into a space for entertainment and relaxation, motion sickness is becoming a major obstacle to passenger comfort, especially for occupants focused on screens. Because motion sickness accumulates over time rather than depending only on instantaneous acceleration, the timing and type of intervention must be decided proactively. This project builds a QNX-based embedded controller, prototyped on a Raspberry Pi 4, that estimates from vehicle acceleration and accumulated motion exposure how likely each passenger is to need each of three interventions (airflow, directional ambient lighting, and visual motion cues) within the next five minutes, and switches them on in order through a tiered policy over in-vehicle and mobile devices connected by Bluetooth Low Energy. What is predicted is the passenger's own reaction, that is, whether the passenger would turn an intervention on. A base model is built from synthetic rides with simulated reactions, and synthetic data are used for this step only. From then on the system is built to learn from the vehicles' own rides: every ride is logged on the controller and uploaded to a cloud hub built on Amazon S3, and new models are released through the hub, which the vehicle polls between rides. The base model is personalized along two axes, both designed, implemented, and compared. In the few-shot axis, a per-vehicle gradient boosting model is updated from that vehicle's rides, every update must pass a validation gate, and the personalized model reaches the vehicle through the hub. In the in-context axis, one model common to all vehicles is trained centrally from ride data in the same way, but no personal model is distributed through the hub: personalization takes place at inference, where the controller gives the model each passenger's history, which is kept inside the vehicle. The project demonstrates the feasibility of proactive, personalized, and continuously updated motion sickness intervention in an embedded vehicle environment.
+\end{abstract}
+
+\begin{IEEEkeywords}
+motion sickness, proactive intervention, QNX, embedded system, personalization, in-context learning, cloud
+\end{IEEEkeywords}
+
+%p1
+\section{Introduction}
+
+\begin{table*}[!t]
+\caption{\label{tab:t1}Role Assignments}
+\label{tab:roles}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{87.4pt}|>{\raggedright\arraybackslash}p{46.4pt}|>{\raggedright\arraybackslash}p{339.4pt}|}
+\hline
+\textbf{Roles} & \textbf{Name} & \textbf{Task description and etc.}\\
+\hline
+Embedded Software Developer, AI Developer & Seunghee Kim & Seunghee Kim integrates the MPU-6050 IMU with the Raspberry Pi and implements real-time data acquisition. As an AI developer, she trains and evaluates the GBM models through participant-level cross-validation and deploys their inference using the LightGBM C API and QNX-compatible C++ code. For the in-context model, she implements the FT-Transformer encoder and its C++17 evaluator on QNX and evaluates its accuracy and its cost per cycle against the MLP encoder, both on held-out synthetic vehicles and on the TU Delft data. She also implements the three-tier intervention policy and per-device tolerance updates, the ride logger, the on-controller evaluators of the personalized models, and the cloud hub (log server, model release, and the vehicle's sync agent), and validates inference consistency between the development PC and QNX controller. She builds LightGBM 4.6.0 from source on the Raspberry Pi as a shared library, keeps the ride logger off the control path so that writing a ride never delays a control cycle, and makes the sync agent install checksum-verified releases only between rides.\\
+\hline
+AI Developer, Data/Simulation Engineer, User, Customer & Hyeokjin Lee & As the representative user and customer, Hyeokjin Lee defines passenger scenarios and validates client requirements. He supports IMU data collection and logging, preprocesses the TU Delft dataset, and develops motion feature extraction, including acceleration RMS, MSDV, and Oman-model outputs, together with the signal groups and missing-value handling of the feature list. He also develops the Python-based synthetic driving simulator, generates training data through domain randomization, and implements MSSQ-based sensitivity initialization and the rest/re-exposure logic. He builds the synthetic reaction world in which simulated passengers turn devices on and off, from which the base models are trained, and the reaction labeler shared by the controller and the server, which turns logged on/off events into positive and negative examples. He designs the two personalization methods (few-shot GBM with a gate and the in-context model), including the validation set and acceptance rules of the gate and the tokens of the passenger history, and the weekly batch that trains the common model and runs the gate vehicle by vehicle. He evaluates both methods on synthetic fleets and on the TU Delft data.\\
+\hline
+Software Developer (Back-end), RF Communication Manager & Yookyung Jung & Yookyung Jung is responsible for the communication and device management layers of the QNX controller. She develops the ESP32-S3 BLE bridge firmware and UART--BLE communication between the controller, passengers' Android devices, and the HUD simulator, supporting multiple simultaneous connections. She defines the BLE GATT profile of the bridge and the JSON message types exchanged with the devices (registration, intervention commands, motion data, screen state, overrides, profiles, heartbeats, symptoms, GPS speed, and risk), and implements the communication process (P6) that carries them over the UART link. She also manages QNX device registration and control in the device manager (P5), which keeps the registry of connected devices, routes tier commands to the right device, and sends the current state to a device when it reconnects. She implements passenger profile storage, heartbeat monitoring, automatic reconnection, and failure recovery, including the watchdogs that switch every intervention off when the policy stops sending commands or a device goes silent.\\
+\hline
+Software Developer (Front-end), UI/UX Designer & Junmin Lee & Junmin Lee designs and implements the passenger-facing interfaces, including the Android application and HUD simulator. The Android application, written in Kotlin with Jetpack Compose, supports MSSQ profile setup, screen-state and attention reporting, visual motion cues, and manual intervention override. He implements the visual cue overlay, a transparent window drawn over other applications in which dots move along the screen edges with the vehicle acceleration, and the foreground service that keeps the BLE connection while the passenger uses other applications. With the passenger's consent the application also sends self-reported sickness scores and GPS speed, and it shows the current state of each intervention and the phone's own model outputs. He also develops the HUD simulator UI for airflow and ambient lighting, intervention status, and manual controls: a web page connected through Web Bluetooth that shows an airflow icon for Tier 1 and a glow on the side toward which the vehicle is accelerating for Tier 2, ensuring seamless integration with the QNX controller.\\
+\hline
+\end{tabular}
+\end{table*}
+
+\subsection{Motivation}
+
+Recent advances in electric vehicles (EVs), autonomous driving, and intelligent automotive technologies are transforming the role of automobiles. Traditionally, vehicles have primarily served as a means of transportation. However, as driving automation develops, passengers are expected to spend more time engaging in non-driving activities, such as watching videos, using personal devices, working, or relaxing. Consequently, automobiles are evolving into personalized spaces for
+
+entertainment and relaxation, making passenger comfort an increasingly important aspect of the in-vehicle user experience (UX).
+
+One of the major challenges to this transformation is \textbf{motion sickness}. Unlike drivers, who can visually anticipate changes in vehicle direction, acceleration, and deceleration, passengers often have limited awareness of upcoming vehicle movements. This problem becomes more significant when passengers focus on smartphones or in-vehicle displays rather than observing the surrounding road environment. As autonomous driving enables even those who would traditionally be driving to engage in non-driving activities, motion sickness may become an issue affecting all vehicle occupants.
+
+Furthermore, the growing adoption of EVs introduces additional considerations for passenger comfort. EVs feature rapid torque response and regenerative braking systems, which can produce acceleration and deceleration patterns that differ from those of conventional vehicles. In particular, research has shown that higher levels of regenerative braking can increase motion sickness under certain driving conditions. These distinctive acceleration and deceleration characteristics of EVs may further aggravate motion sickness among passengers. Therefore, rather than relying solely on driving behavior, a proactive system is needed to identify early signs of motion sickness and provide appropriate interventions before symptoms worsen.
+
+Therefore, addressing motion sickness is not merely an additional convenience feature but an important requirement for future mobility environments. A proactive and adaptive system that recognizes motion-related discomfort risks and responds appropriately could help create a more comfortable and passenger-centered vehicle experience.
+
+\subsection{Problem Statement and Client Needs}
+
+Motion sickness is commonly explained by \textbf{sensory conflict}, which occurs when information from the vestibular system does not correspond with visual information. For example, when passengers focus on a smartphone or a book inside a moving vehicle, their visual information is concentrated on a stationary object, creating the perception that their bodies are not moving, while the vestibular system detects actual movements caused by acceleration, braking, and turning. This mismatch can contribute to discomfort and motion sickness.
+
+Moreover, motion sickness is not determined solely by instantaneous vehicle acceleration. Its severity can accumulate over time, and the rate of symptom development and recovery varies considerably among individuals. Therefore, detecting a sudden movement alone is insufficient to estimate motion sickness risk. A more effective approach should consider accumulated motion exposure, exposure duration, and individual sensitivity.
+
+Existing vehicle comfort features are generally limited to responding to vehicle motion or providing specific forms of assistance, without comprehensively determining when intervention is necessary or which response is most appropriate. From the passenger's perspective, potentially uncomfortable motion conditions should be detected before symptoms become severe, and assistance should be provided without significantly interrupting ongoing activities. In particular, because motion sickness can worsen not only due to instantaneous movement but also through accumulated motion exposure over time, the intensity and timing of interventions should be adjusted progressively according to the estimated risk level. This requires an integrated system capable of collecting vehicle motion data, assessing motion sickness risk, and coordinating multiple in-vehicle comfort devices while ensuring reliability and safety within the vehicle's embedded computing environment.
+
+To address these needs, our project proposes a \textbf{QNX-based proactive motion sickness mitigation system} that analyzes vehicle acceleration and accumulated motion exposure, estimates individual motion sickness risk, and automatically selects appropriate interventions according to predefined decision levels.
+
+\subsection{Related Software and Research}
+
+One relevant commercial solution is Apple's Vehicle Motion Cues, which uses built-in device sensors to detect vehicle movement and displays animated dots along the edges of an iPhone or iPad screen. These visual cues represent vehicle motion and are intended to reduce the sensory conflict experienced by passengers using their devices.
+
+Our proposed system takes a \textbf{vehicle-centered approach} that goes beyond visual assistance through an individual device. Instead of relying solely on local screen-based cues, the system evaluates motion-related risk through a centralized vehicle controller and coordinates multiple interventions, including airflow, ambient lighting, and visual motion cues. Furthermore, the system considers accumulated exposure and individual sensitivity rather than applying the same response to every passenger.
+
+Previous research also provides a foundation for motion sickness estimation. Irmak et al. investigated the relationship between acceleration amplitude, exposure duration, and motion sickness development using controlled motion experiments. Their findings demonstrate that motion sickness follows time-dependent accumulation and recovery dynamics and that individual sensitivity plays an important role in predicting discomfort. These findings support the use of mathematical models, such as the Oman model, together with lightweight machine learning techniques for estimating motion sickness risk.
+
+Building on these approaches, our project combines motion exposure analysis, personalized risk estimation, and adaptive intervention decisions within a QNX-based embedded system.
+
+\subsection{Proposed Approach and Scope}
+
+The proposed system will be implemented using a Raspberry Pi running QNX as a prototype vehicle-side controller. Vehicle acceleration data will be acquired from an inertial measurement unit (IMU) or prerecorded motion signals. The system will extract motion-related features, including acceleration RMS, cumulative Motion Sickness Dose Value (MSDV), exposure duration, and rest/re-exposure information.
+
+Based on these features, the system performs \textbf{three-tier prediction and intervention}. For each of the three interventions, the model estimates the probability that this passenger would turn the intervention on within the next five minutes. A base model is built once from synthetic rides in which simulated passengers react; synthetic data are used for nothing else. A policy layer converts the three outputs into three interventions: airflow, ambient lighting, and visual motion cues. Screen ON and screen-attention information are used as intervention conditions rather than as training features. Higher-cost interventions use higher decision thresholds, longer confirmation periods, and narrower activation conditions to reduce unnecessary activation.
+
+AI models are trained and validated outside the vehicle. The trained inference logic is implemented as QNX-compatible C/C++ code, compiled for the target environment, and deployed to the Raspberry Pi. The QNX environment executes this code for real-time inference, decision-making, and device control. This approach separates model training from embedded execution and removes any dependency on Python-based machine learning libraries in QNX.
+
+The vehicle works without a network connection. Between rides, a sync agent uploads the closed ride logs to a cloud hub (Amazon S3) and polls the hub for a newly released model. The base model is then personalized from the passengers' real on/off reactions along two axes, both of which this project implements and compares: (i) a \emph{few-shot} axis, in which a batch on a cloud instance updates a per-vehicle Gradient Boosting Machine (GBM) from that vehicle's logs and releases the update only if it passes a validation gate, and (ii) an \emph{in-context} axis, in which one model shared by all vehicles is trained centrally from the uploaded rides, as the few-shot models are, but is not personalized by a release per vehicle: on the controller it reads the passenger's own history, kept in the vehicle, as an input at inference, so that no per-vehicle training is needed. An earlier version of the predictor estimated the sickness score (MISC) directly; it is kept to validate the motion features against the TU Delft data, which contain sickness scores but no reactions.
+
+For model development and evaluation, this project will use synthetic driving data generated by a driving simulator, which provides vehicle signals that are not available in existing datasets, together with the TU Delft 2022 motion sickness dataset, which contains repeated motion exposure experiments and passenger-reported sickness levels and is used to validate the acceleration-based core of the model. Prediction performance will be evaluated using participant-level cross-validation and related classification metrics.
+
+The main objective of this project is to \textbf{demonstrate the feasibility of proactive, personalized, and automated motion sickness intervention within an embedded vehicle environment}. Since the TU Delft dataset contains controlled one-axis motion stimuli without visual conditions or intervention outcomes, the current project will focus on validating risk estimation and intervention triggers rather than proving actual symptom reduction in real-world EVs. Further validation with realistic vehicle motion and passenger responses will be considered as future work.
+
+\section{Requirements}
+
+This section presents the functional and non-functional requirements of the proposed system, focusing on AI-based motion sickness prediction, adaptive intervention, and integrated device control through a QNX-based embedded platform.
+
+\subsection{Functional Requirements}
+
+\FRhead{FR-01. Vehicle Motion and Context Data Acquisition}
+
+The system shall collect vehicle acceleration data through an IMU sensor connected to the Raspberry Pi. Prerecorded driving data shall also be supported for simulation and testing. Additional information, including screen usage conditions and manual overrides, shall be collected through connected devices to support intervention decisions. When a phone is connected, its GPS speed, without position, shall be accepted as the vehicle speed signal.
+
+\FRhead{FR-02. Motion Data Processing and Feature Extraction}
+
+The system shall process vehicle acceleration data to extract features relevant to motion sickness, such as acceleration RMS, cumulative Motion Sickness Dose Value (MSDV), exposure duration, and rest/re-exposure conditions. These features shall represent both recent vehicle movements and accumulated motion exposure and serve as inputs to the prediction models.
+
+\FRhead{FR-03. AI-Based Response Prediction}
+
+The system shall predict, every 10 seconds and for every registered passenger, for each of the three interventions the probability that the passenger would turn it on within the next five minutes. The outputs of the Oman model and accumulated motion exposure shall be among the input features. A base model shall be built from synthetic rides with simulated passenger reactions, so that the system works before any ride log exists; synthetic data shall be used for the base model only. Signals that are unavailable in a given vehicle shall be treated as missing values rather than zeros.
+
+\textbf{AI models shall be trained outside the vehicle, and the acceleration-based core shall be validated against real} \textbf{passengers using the TU Delft motion sickness dataset. Inference shall run on the target Raspberry Pi as QNX-compatible C/C++ code. Direct execution of Python-based machine learning libraries on QNX shall not be assumed,} \textbf{and the equality of PC and QNX outputs shall be verified for every released model.}
+
+\FRhead{FR-04. Three-Tier Adaptive Intervention}
+
+The system shall determine appropriate interventions according to the estimated motion sickness risk and contextual conditions. Three intervention tiers shall be implemented:
+
+\begin{itemize}
+
+\item \textbf{Tier 1 --- Airflow:} Activate airflow, shown on the HUD simulator in the prototype, based on the model output for this tier, prioritizing early detection.
+
+\item \textbf{Tier 2 --- Directional Ambient Lighting:} Display, on the vehicle display (HUD), an ambient glow on the side toward which the vehicle is accelerating, based on a higher-confidence model output while the display is on. When a planned route is available, the glow uses the predicted acceleration of the next few seconds, so that it leads the motion.
+
+\item \textbf{Tier 3 --- Visual Motion Cues:} Display motion cues based on the strictest model output and screen-attention conditions.
+
+\end{itemize}
+
+Each tier shall apply appropriate observation periods and decision thresholds to reduce unnecessary interventions. Screen usage and attention information shall be used as activation conditions rather than model training features.
+
+Interventions shall be decided per output device: each passenger's phone follows its own risk estimate and screen state, and shared devices (the airflow unit and the vehicle display) follow the most sensitive passenger present.
+
+\FRhead{FR-05. Personalized Motion Sickness Assessment}
+
+The system shall consider individual differences in motion sickness sensitivity and in tolerance for interventions. Passenger-specific sensitivity shall be initialized from a motion sickness susceptibility questionnaire and stored in the passenger profile as an input to risk prediction.
+
+In addition, when a passenger manually turns off an output device shortly after it is activated, the activation threshold of that device shall be raised, and when the passenger manually turns on a device, its threshold shall be lowered; this tolerance belongs to the device, not to the passenger.
+
+Beyond these rules, the base model of FR-03 shall be personalized from the passengers' logged reactions, and two methods shall be provided: (a) a \emph{few-shot per-vehicle GBM with a gate}, in which the vehicle's model is updated from that vehicle's recent rides and an update is released only if it beats the model in use on held-out recent rides of the same vehicle; and (b) an \emph{in-context model}, in which one model for all vehicles reads the passenger's past situations and reactions, kept on the controller, as an additional input, so that personalization needs no per-vehicle training; the common model itself shall be trained centrally from ride data and released through the hub like any other model. Profiles, device tolerances, and passenger histories shall be written to the controller's persistent storage and shall survive restarts.
+
+\FRhead{FR-06. QNX-Based IoT Device Control}
+
+The QNX controller shall manage connected intervention devices according to the results of the risk assessment module. In the prototype, a HUD simulator on a development PC shall stand in for the vehicle's head-up display and climate system and show the airflow state and the directional ambient glow, and passengers' Android devices shall show visual motion cues. The system shall support automated activation and deactivation of each intervention on the connected devices.
+
+\FRhead{FR-07. RF Communication and Mobile Device Integration}
+
+The system shall establish bidirectional RF communication between the QNX controller and passengers' mobile devices and the HUD simulator using Bluetooth Low Energy (BLE), supporting several simultaneous connections.
+
+Every connected phone shall provide its own profile and screen state; risk shall be estimated per phone, and each phone shall receive the visual cue decision made for it.
+
+An Android application shall receive intervention commands and display visual motion cues synchronized with vehicle movement. It shall also transmit screen-state information, manual overrides, and, with the passenger's consent, self-reported sickness scores and GPS speed to the central controller. This integration shall enable coordinated interventions across the HUD and passengers' personal devices.
+
+\FRhead{FR-08. System Evaluation and Integrated Demonstration}
+
+The system shall evaluate prediction performance using synthetic driving data, publicly available motion sickness data, and appropriate validation methods. The integrated prototype shall demonstrate the complete process of data acquisition, AI inference, intervention decision-making, IoT device control, and RF-based mobile device interaction. The consistency of inference results between the PC-trained models and their QNX-compatible implementations shall also be verified to ensure the accuracy of model conversion and deployment.
+
+\FRhead{FR-09. Ride Logging and Log Upload}
+
+The controller shall record every ride in one file on local storage: raw IMU samples, the model inputs and outputs of every cycle, policy decisions, device and passenger events, and symptom reports. Logging shall never delay the control path. After a ride is closed, its file shall be uploaded over HTTPS directly into the object storage of the cloud hub, and shall be kept on the vehicle until the hub has verified it.
+
+\FRhead{FR-10. Model Release and Polling}
+
+A trained model shall be published to the hub as an immutable, versioned release that contains the model files, the thresholds that belong to them, and a checksum list. Each vehicle shall poll the hub for the release assigned to it, verify the checksums, and switch to a new release only between rides; the previous release shall be kept for rollback.
+
+\FRhead{FR-11. Batch Learning from Ride Logs}
+
+A periodic batch shall turn uploaded ride logs into reaction labels (which passenger turned which device on or off, and when) and shall update the response model. A candidate model shall be released only if, on data not used for training, it is not worse than the model in use.
+
+\subsection{Non-Functional Requirements}
+
+\FRhead{NFR-01. Responsiveness and Communication Reliability}
+
+The system shall continuously process motion data and execute intervention decisions without excessive delay. RF communication shall support consistent command delivery to connected passenger devices. The system should detect communication failures and provide suitable fallback behavior, including automatic reconnection and safe deactivation of screen-based interventions. The vehicle shall keep its full function without a network connection; network operations shall run only outside the control path.
+
+\FRhead{NFR-02. Safety and User Control}
+
+The system shall avoid unnecessary or excessive intervention activation and provide safe deactivation when sensors, communication, or output devices become unavailable. Passengers shall retain the ability to override automatic interventions. The system shall not directly control vehicle steering, braking, or other safety-critical driving functions.
+
+\begin{figure}[!t]
+\centering
+\includegraphics{report_figs/fig1.pdf}
+\caption{Development and deployment environment. The controller is built on the target from the same CMake project that is built and tested on the development PCs; the QNX host PC provides the OS image and drivers. The target exchanges ride logs and model releases with the hub on AWS only between rides.}
+\end{figure}
+
+\FRhead{NFR-03. Privacy and Data Protection}
+
+Passenger sensitivity information, override history, and application data shall be handled with appropriate privacy protection.
+
+The application shall not capture audio or camera images. Ride logs shall not contain position; only speed is taken from GPS, and passengers are identified by a random device identifier.
+
+\FRhead{NFR-04. Modularity, Maintainability, and Extensibility}
+
+The system shall separate data acquisition, feature extraction, model inference, intervention decisions, communication, and device control into modular components. This architecture should allow future integration of additional sensors, improved prediction models, and new vehicle comfort functions without requiring a complete redesign of the system.
+
+\subsection{Future Extension: EV-Specific Motion Sickness Mitigation}
+
+The implemented system addresses general motion sickness prediction and intervention. EV-specific signals are not model inputs at present: the first feature list reserved slots for regenerative braking, pedal input, and battery state, and they were removed in feature list version 5 because the prototype vehicle has no source for them (FR-01). An EV is seen by the model only through the motion it produces, which the IMU features already describe (jerk, and separate RMS values for deceleration and acceleration segments), and through the vehicle type and the EV experience stored in the passenger profile. The simulator drives both combustion and electric vehicles with several regeneration levels, so these motion patterns are present in the synthetic rides. As listed under future work in the project repository, the next steps are (i) to add EV-specific motion features that capture the patterns caused by rapid torque response and regenerative braking, and to refine the models with real EV driving data; (ii) to combine camera-based analysis with acceleration-based prediction, as described below; and (iii) to validate both with real-world EV drives and passenger responses.
+
+Assigning in-vehicle displays and airflow outlets to individual seats, which would make the shared interventions personal as well, is left for future work; the prototype treats the airflow unit and the vehicle display as shared devices.
+
+Furthermore, camera-based analysis of passenger head movements and visual attention may be combined with acceleration-based prediction through a multimodal AI model. This approach aims to improve personalized risk estimation in complex EV driving environments. Future evaluation using real-world EV driving data and passenger responses will be required to validate the effectiveness of these extensions.
+
+A further extension uses the collected data beyond the single vehicle: a navigation service that recommends routes avoiding the road segments on which passengers tend to become sick, and vehicles and driving software designed to use such a map. It is outlined at the end of Section VI.
+
+\section{Development Environment}
+
+This section describes the platforms, programming languages, tools, and estimated cost used to build the prototype. The development environment consists of four parts: development PCs (macOS / Windows / Linux) for source code editing, host-side testing, and model training; a Windows host PC running the QNX Software Development Platform (SDP), which provides the QNX OS 8 image and drivers for the target; the Raspberry Pi target running QNX OS 8, on which the controller is built and run; and a cloud hub on Amazon Web Services (AWS) that stores ride logs and model releases and runs the learning batch. In the demonstration, the controller communicates over Bluetooth Low Energy (BLE) with the passenger's Android phone and with a HUD simulator running on a development PC. Fig. 1 summarizes how these parts are connected during development, and Fig.~\ref{fig:arch} in Section V shows the architecture of the running system.
+
+\subsection{Choice of Software Development Platform}
+
+\subsubsection{Development Platform}
+
+
+\paragraph{QNX OS 8 on Raspberry Pi 4 (target)}
+The vehicle-side controller runs \textbf{QNX OS 8 on a Raspberry Pi 4 Model B with 8 GB of RAM}. QNX was selected because it is a microkernel real-time operating system (RTOS) widely used in automotive software. Its priority-based preemptive scheduling allows sensor sampling, inference, and device control to run on a predictable period, and its microkernel design isolates drivers and services as separate processes, so that a failure in one component (for example, the RF link) does not stop the others. These properties correspond to the responsiveness and safety requirements (NFR-01, NFR-02). The Raspberry Pi 4 was selected as a low-cost prototype of an in-vehicle controller. It provides a 64-bit quad-core ARM processor and I2C and UART interfaces for the IMU and the BLE bridge, and its 8 GB of memory is sufficient to hold the trained tree model and the feature buffers for the 10-second, 1-minute, and 5-minute windows.
+
+\paragraph{Windows (QNX host PC)}
+QNX SDP 8.0 supports only Windows and Linux hosts and no longer supports macOS [8]. The SDP is therefore installed on a \textbf{Windows host PC}, which is used to prepare the QNX OS 8 image for the Raspberry Pi, to obtain drivers that the boot image lacks (for example, the PL011 serial driver used for the link to the BLE bridge), and to cross-compile for the AArch64 target with the \texttt{qcc} compiler. The builds recorded in the repository were made on the target itself: the QNX environment on the board provides a C/C++ compiler and CMake, so the source tree is copied from a development PC over SSH and built there with the same CMake project that is built natively on the development PCs; the LightGBM library is built on the board in the same way. One build description therefore serves both sides, and the macOS development PCs can deploy to the board without the SDP.
+
+\paragraph{macOS / Windows (development PCs)}
+Source code is written in Visual Studio Code on \textbf{development PCs running macOS or Windows} and shared through Git. These PCs are also used for model training with Python, so that the embedded target does not depend on Python-based machine learning libraries (FR-03). Components that do not depend on QNX-specific APIs, such as feature extraction and the intervention policy, are written in portable standard C++ and are built natively and unit-tested on the macOS development PC before deployment, and the same sources are then built on the target. A development PC also runs the HUD simulator during the demonstration, which stands in for the vehicle's head-up display (HUD) and climate system: it shows ambient lighting (Tier 2) and the airflow state (Tier 1). The Android application is built with Android Studio, which runs on both macOS and Windows.
+
+\paragraph{ESP32-S3 (BLE bridge)}
+Because the QNX board support package for the Raspberry Pi 4 does not list the onboard Bluetooth among its supported drivers [10], BLE is provided by an external ESP32-S3 development board connected to the Raspberry Pi through UART. The ESP32-S3 supports up to nine simultaneous BLE connections [11], so the phones of several passengers and the HUD simulator can be connected at the same time, which a single-connection module such as the HM-10 cannot provide.
+
+\paragraph{Amazon Web Services (cloud hub and batch)}
+Ride logs and model releases are exchanged through \textbf{Amazon S3}, and a single \textbf{EC2 instance} (t4g.small, 64-bit ARM, 2 vCPUs, 2 GB of memory, 30 GB gp3 volume) runs the log API and the learning batch. S3 was chosen as the only meeting point of vehicles and training: uploads and downloads go straight to object storage, so their volume does not load the instance, and a vehicle can still fetch its model while the instance is stopped. An ARM instance was chosen because container images built on the team's Apple-silicon PCs run on it unchanged. The whole environment is described in Terraform and is created and destroyed with one command. The same server code runs locally under Docker Compose against an S3-compatible store (SeaweedFS), which is how it is developed and tested at no cost.
+
+\subsubsection{Language and Framework}
+
+
+\paragraph{C/C++}
+C/C++ is used for all software running on QNX, including data acquisition, feature extraction, model inference, the intervention policy, device management, and communication. C/C++ is natively supported by the QNX toolchain and POSIX API, requires no additional runtime, and gives predictable execution time and memory use on the target. The firmware of the ESP32-S3 BLE bridge is also written in C++ with the Arduino framework and the NimBLE BLE stack. The evaluator of the in-context model is written in standard C++17 without any external library, so that it builds on QNX with the same toolchain as the rest of the controller.
+
+\paragraph{Python}
+Python is used on the development PCs for data preprocessing, synthetic data generation, model training, and evaluation. Its scientific libraries (NumPy, pandas) allow the motion features and labels to be prepared and tested quickly before they are fixed in the C/C++ implementation. The log server is also written in Python, so that the code that reads ride files is shared between the server and the training scripts: it uses FastAPI with uvicorn for the API, boto3 for S3 (including presigned upload URLs), and Parquet files read by DuckDB as its index, which needs no database server. In the current implementation, however, the log server and all training share one machine: the models of both axes (the per-vehicle GBMs and the common in-context model) are trained by the batch on the single EC2 instance described above, and there is no separate training server.
+
+\paragraph{PyTorch}
+The in-context model is trained with PyTorch [17]. In the deployed configuration this training, like all training, belongs to the batch on the single EC2 instance (FR-11). The experiments of Section VI, which train many variants from scratch, were run instead on the development PCs and, for the attention variants, on a rented GPU virtual machine, because the instance has no GPU. PyTorch is not used on the vehicle: the trained weights are exported to a flat binary file and evaluated by the C++ code above (FR-05).
+
+\paragraph{POSIX shell}
+The sync agent on the vehicle is a POSIX shell script that uses \texttt{curl}. The same file runs on QNX and on the development PCs, where it is tested against a real HTTP server, and it adds no build dependency to the controller.
+
+\begin{table}[!t]
+\caption{\label{tab:t2}Android Application Environment}
+\centering
+\includegraphics{report_figs/tab2.pdf}
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t3}Cost Estimation}
+\centering
+\includegraphics{report_figs/tab3.pdf}
+\end{table}
+
+\paragraph{LightGBM}
+LightGBM [6] is an open-source gradient boosting framework used for the GBM base and the per-vehicle models of the few-shot axis, and for the earlier risk model. It was chosen because it handles missing values (NaN) inside tree splits without separate imputation, which matches the group-dropout training used for vehicles that provide different sets of signals, and because it supports monotone constraints on features whose physical direction is known. Because LightGBM itself is a C++ library with a C API, the same library is used on QNX for inference instead of a separately written evaluator. No prebuilt QNX package was available, so LightGBM 4.6.0 was built from source on the Raspberry Pi as a shared library (\texttt{lib\_lightgbm.so}), and the controller loads the model file saved by Python through the C API. The same LightGBM version (4.6.0) is used for training, so that the model file format is identical on both sides. A test with the five classifiers of the risk model (224, 102, 100, 100, and 100 trees) on 4,202 rows, including NaN values, zero values treated as missing, and values exactly at and $10^{-9}$ above and below split thresholds, gave identical tier decisions and a maximum probability difference of $2.2\times10^{-16}$ between Python and QNX. Loading the five models took 95 ms, and prediction took about 80~$\mu$s per row when rows are passed together and about 170~$\mu$s when they are passed one at a time.
+
+\paragraph{Android application}
+The passenger application targets Android, because the prototype is tested on a Samsung Galaxy S22+ running Android 16 (One UI 8.0). Android was chosen over iOS for two reasons. First, Android allows an application with the ``display over other apps'' permission to draw an overlay on top of any application [12], so the visual motion cues can be shown while the passenger watches a video in another application, which iOS does not allow. Second, the application can be built and installed with Android Studio on both macOS and Windows, without restrictions between the development PC's OS version and the phone's OS version. The application is written in Kotlin. The questionnaire and status screens use Jetpack Compose, and the overlay is a plain View attached through WindowManager, because overlay windows (\texttt{TYPE\_APPLICATION\_OVERLAY}) accept Views directly. BLE is handled with the standard Android BLE API without a third-party library. Table~\ref{tab:t2} summarizes the environment.
+
+\paragraph{HTML/JavaScript (HUD simulator)}
+The HUD simulator is a web page opened in Google Chrome on a development PC. It connects to the controller through the Web Bluetooth API, so it needs no installation and runs on both macOS and Windows. It displays a full-screen HUD with the airflow state and an ambient glow that moves to the side of the vehicle's acceleration.
+
+\subsubsection{Cost Estimation}
+Table~\ref{tab:t3} lists the estimated cost of building the prototype, including hardware purchases and software licenses. All hardware is purchased from DeviceMart, a Korean electronic parts store, and the prices are retail prices including VAT as of November 2026, excluding shipping. Items already owned by team members are marked in the Note column. The total cost of the prototype is estimated at about 286,000 KRW, of which the Raspberry Pi board accounts for about 80\%. The jumper wires connect the IMU (I2C) and the ESP32-S3 (UART) directly to the header pins of the Raspberry Pi, so no breadboard is needed. All software, including Android Studio and installing the application on the test phone, is available free of charge for this non-commercial project.
+
+The cloud hub adds a running cost instead of a purchase. While it is running in the Sydney region it costs about 22 USD per month (the t4g.small instance at 0.0212 USD per hour, the 30 GB volume, one public IPv4 address, and S3 and container-registry use at prototype volume). Because the environment is created by Terraform, it is kept only for tests and demonstrations and destroyed afterwards, so the cost to date is a few hours of use. S3 charges for requests and stored volume but not for inbound data; at about 10 MB per hour of driving, a vehicle driven two hours a day adds about 0.6 GB per month.
+
+\begin{table}[!t]
+\caption{\label{tab:t4}Development Environment}
+\label{tab:devenv}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{50.6pt}|>{\raggedright\arraybackslash}p{53.1pt}|>{\raggedright\arraybackslash}p{113.3pt}|}
+\hline
+\textbf{Component} & \textbf{Item} & \textbf{Version / Specification}\\
+\hline
+Target hardware & Raspberry Pi 4 Model B & Broadcom BCM2711, quad-core Cortex-A72 (64-bit), 8 GB LPDDR4\\
+\hline
+Target OS & QNX OS & 8.0\\
+\hline
+Target storage & microSD card & Coms Class10, 32 GB\\
+\hline
+QNX host OS & Microsoft Windows & Windows 11\\
+\hline
+QNX toolchain & QNX SDP; compiler on the target & SDP 8.0 (OS image, drivers, \texttt{qcc} cross-compiler); on the board, CMake and clang 22.1.8 (aarch64le)\\
+\hline
+Development PC OS & macOS / Windows & macOS 14.6.1 Sonoma, macOS 26.5.1 Tahoe; Windows 11\\
+\hline
+Native C++ compiler & Apple Clang & 16.0, Command Line Tools for Xcode (host-side unit tests on macOS)\\
+\hline
+Editor & Visual Studio Code & 1.144\\
+\hline
+Inference library (QNX) & LightGBM C API & 4.6.0, built from source on the Raspberry Pi (\texttt{lib\_lightgbm.so})\\
+\hline
+ML environment & Python, LightGBM, PyTorch & Python 3.12, LightGBM 4.6.0, NumPy 2.4, pandas 3.0; PyTorch for the in-context model (CPU on the PCs, a rented GPU VM for attention variants)\\
+\hline
+LLM service & Claude API (Anthropic Python SDK) & anthropic $\geq$0.97, model claude-opus-5-5; API key from an environment variable, not stored in the repository\\
+\hline
+Log server & FastAPI, DuckDB & FastAPI 0.115.6, uvicorn 0.34.0, boto3 $\geq$1.35, DuckDB $\geq$1.1, PyArrow $\geq$17; Docker Compose with SeaweedFS 4.50 as local S3\\
+\hline
+Cloud & AWS & S3 (versioned bucket); EC2 t4g.small (ARM64), 30 GB gp3; region ap-southeast-2; Terraform\\
+\hline
+Sync agent & POSIX sh, curl & Runs on QNX and on the development PCs\\
+\hline
+Android app & Android Studio & See Table~\ref{tab:t2}\\
+\hline
+BLE bridge & ESP32-S3, Arduino IDE, NimBLE & Arduino IDE 2.3.10, arduino-esp32 core 3.3.12, NimBLE-Arduino 2.x; UART3 at 115200 8N1 to the Raspberry Pi\\
+\hline
+HUD simulator & Google Chrome (Web Bluetooth) & Latest stable release\\
+\hline
+Version control & Git / GitHub & Repository registered in the course spreadsheet\\
+\hline
+Documentation & \LaTeX{} (IEEE template) & Overleaf\\
+\hline
+\end{tabular}
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t5}Computer Resources of Team Members}
+\centering
+\includegraphics{report_figs/tab5.pdf}
+\end{table}
+
+\subsubsection{Development Environment}
+Table~\ref{tab:t4} lists the hardware and software versions used for development, and Table~\ref{tab:t5} lists the computer resources of each team member.
+
+\subsection{Software in Use}
+
+\subsubsection{Related Software and Algorithms}
+
+
+\paragraph{Apple Vehicle Motion Cues}
+Apple's Vehicle Motion Cues [1] displays animated dots on the screen edges of iPhone and iPad to reduce sensory conflict for passengers using their devices. It is the reference design for our visual motion cues. However, it runs on a single device and applies the same cue whenever motion is detected. Our system extends this idea by estimating risk in a vehicle-side controller and selecting among several interventions according to the predicted risk and the passenger's context.
+
+\paragraph{Oman sensory conflict model}
+The Oman model [2] describes motion sickness as the accumulation and recovery of sensory conflict over time. Using the time constants reported by Irmak et al. [3], we compute the predicted sickness score and the slow sensitization state, and use them as input features of the model.
+
+\paragraph{ISO 2631-1 frequency weighting and MSDV}
+ISO 2631-1 [4] defines the frequency weighting for low-frequency (0.1--0.5 Hz) motion and the Motion Sickness Dose Value (MSDV). We use it to filter the acceleration signals and to compute the cumulative motion exposure from the start of the ride.
+
+\paragraph{Subjective vertical conflict (SVC) model}
+The SVC model [5] estimates the conflict between the sensed and the expected direction of gravity and has been recommended for vehicle control design. It is used to compute the sensory conflict feature when gyroscope data is available.
+
+\paragraph{TU Delft motion sickness dataset}
+The TU Delft dataset [7] contains motion sickness ratings (MISC) of 17 participants exposed to fore-aft oscillatory motion at four amplitudes (1, 1.5, 2, and 2.5 m/s$^2$), each session consisting of a motion phase, a 10-minute rest, and a re-exposure phase, together with MSSQ susceptibility scores. Because it contains only acceleration and MISC, it is used to validate the acceleration-based core of the model, while the full model is trained on synthetic driving data.
+
+\paragraph{Driving simulator for synthetic data}
+Because no public dataset contains vehicle signals and motion sickness ratings together, a driving simulator is used to generate synthetic trips composed of straight driving, stops, turns, S-curves, roundabouts, and hills. A vehicle model outputs acceleration together with vehicle speed, pedal input, regenerative braking, battery state, navigation route, climate, and seat information on the same time axis, and motion sickness scores are generated with the Oman model. The same trip is replayed with different passenger sensitivities, seats, and regenerative braking settings (domain randomization) so that the model learns that the same motion can lead to different outcomes. The simulator is implemented in-house in Python.
+
+\subsubsection{Development Tools}
+
+
+\paragraph{QNX SDP 8.0}
+QNX SDP 8.0 provides the QNX OS 8 target image, libraries, drivers, and the \texttt{qcc} cross-compiler. It is installed on the Windows host PC and used to prepare the target; the controller builds recorded in the repository were made on the board itself, as described above. b) Android Studio: Android Studio is the official integrated development environment for Android and is used to build, debug, and install the passenger application on the test phone over USB debugging. c) Arduino IDE: The Arduino IDE with the ESP32 board package is used to build and flash the BLE bridge firmware to the ESP32-S3. d) Visual Studio Code: Visual Studio Code is used as the common editor on macOS and Windows for C/C++ and Python code, with its integrated terminal and Git support. e) GitHub: GitHub hosts the project repository, including the controller source code, the training scripts, the exported model file, and this document, and is used for version control and code review among team members. f) Overleaf: Overleaf is used to write and share this document in \LaTeX{} with the IEEE conference template.
+
+\begin{figure}[!t]
+\centering
+\includegraphics{report_figs/fig2.pdf}
+\caption{Runtime structure of the QNX controller. P1--P7 are separate QNX processes; every process reports to P7 without waiting for it. P8 is a shell script that runs between rides.}
+\end{figure}
+
+\subsection{Task Distribution}
+
+The responsibilities of each member follow Table~\ref{tab:t1}. Seunghee Kim is responsible for IMU sensor integration and real-time data acquisition (FR-01), GBM training and QNX inference (FR-03), and the three-tier intervention policy and per-device tolerance updates (FR-04 and FR-05). She also validates inference consistency between the development PC and QNX controller (FR-08), and she implements and evaluates the FT-Transformer encoder of the in-context model, from its PyTorch training to its C++ evaluator on QNX (FR-05, FR-08). Hyeokjin Lee supports IMU data collection and logging, preprocesses the TU Delft dataset, and develops motion feature extraction and the Oman model (FR-02). He also implements the synthetic driving simulator and domain-randomized training data generation (FR-03). Yookyung Jung is responsible for passenger profile storage (FR-05), QNX device management (FR-06), and the ESP32-S3 BLE bridge, RF communication, and connection reliability (FR-07). Junmin Lee develops the Android application and HUD simulator interfaces, including MSSQ profile setup, screen-state and attention reporting, manual override, airflow and ambient lighting displays, and visual motion cues (FR-05 and FR-07). For the requirements added in this phase, Seunghee Kim implements ride logging and upload, model release and polling, and the on-controller evaluators (FR-09, FR-10, and the controller side of FR-05), and Hyeokjin Lee designs and evaluates the personalized models and their labels (FR-05, FR-11). All members participate in FR-08 evaluation and the integrated demonstration.
+
+\section{Specifications}
+
+This section describes how each requirement in Section II is implemented in the development environment of Section III. Fig. 2 shows the runtime structure of the controller. The software on QNX is divided into seven processes (P1--P7) that communicate through QNX message passing, so that each requirement maps to one or two processes (NFR-04), and a sync agent (P8) that runs outside them as a low-priority script. Every 10 seconds, the controller computes the input features, runs the model, and decides the state of each intervention. The parts outside the vehicle are specified in FR-09 to FR-11 and drawn in Fig.~\ref{fig:arch}.
+
+\subsection{FR-01. Vehicle Motion and Context Data Acquisition}
+
+\subsubsection{Data sources}
+The data acquisition process (P1) collects three kinds of input. First, three-axis acceleration and angular velocity are read at 100 Hz from an MPU-6050 IMU connected to the Raspberry Pi through I2C. P1 empties the sensor's FIFO every 10 ms, so the sample interval is set by the sensor clock, and applies the mounting rotation and the gyroscope bias measured at standstill before the samples leave P1. In simulation and testing mode, P1 reads a prerecorded trip file (time stamp, acceleration, angular velocity, and optional vehicle signals) and replays it at the same rate, so that the rest of the pipeline cannot distinguish replay from live input. Second, the system clock provides the ride start time and rest periods.
+
+Third, passenger context (screen state, screen attention, and manual overrides) is received from each registered phone through P6 (FR-07), and the profile of a phone is loaded when the phone registers (FR-05). A phone may also send its GPS speed, which P2 uses for the speed group.
+
+For the demonstration, two TTP223B touch sensors wired to GPIO pins of the Raspberry Pi stand in for the vehicle's turn indicator (Fig.~\ref{fig:hw}): touching one switches the right indicator on or off, touching the other does the same for the left, and touching the opposite side switches the indicator to that side. A small QNX process (\texttt{turn\_sig}) reads the two sensors every 20 ms, ignores contact bounce shorter than 30 ms, and sends the upcoming turn (left, right, or off) to P6, which forwards it to the vehicle display as a \texttt{TURN} message; if \texttt{turn\_sig} is silent for 3 s, P6 turns the indicator off. The display treats an active indicator as an expected lateral acceleration of $\pm$2.0 m/s$^2$, so that while Tier 2 is on, the ambient glow and the edge dots move toward the turn before the vehicle starts to turn (Fig.~\ref{fig:hud}(b)).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{report_figs/hardware.jpg}
+\caption{\label{fig:hw}Hardware prototype of the vehicle side. The MPU-6050 IMU and the Raspberry Pi 4 running the QNX controller sit in one box with the ESP32-S3 BLE bridge, which links the controller to the phones and the vehicle display. The two touch sensors on the right stand in for the turn indicator in the demonstration. The labels were translated into English.}
+\end{figure}
+
+\paragraph{Ride, rest, and re-exposure}
+A ride begins when the vehicle is powered on and ends when it is powered off; in the prototype, controller start-up and shutdown stand in for these events. Within a ride, a rest is a period of at least 3 minutes in which the vehicle speed is zero (or, when no speed signal is available, the weighted acceleration stays below 0.05 m/s$^2$). When the vehicle moves again after a rest, the re-exposure flag is set and the end time of the rest is recorded; these two values form the rest-related features of G9. All ride state (signal buffers, MSDV, the Oman model state, hold counters, and rest flags) is reset at the start of every ride; only passenger profiles, device tolerances, and passenger histories persist across rides (FR-05).
+
+\subsubsection{Replay file format}
+Trip files are converted on the development PC from CSV into a binary file of 64-bit floating-point values, and P1 reads this binary file. In the preliminary test, the QNX \texttt{strtod} function parsed about 36\% of the decimal values in a test CSV file with a difference of 1-- 2 units in the last place (ULP) from the development PC, which caused a false mismatch in the comparison. Binary input removes this difference, so that replayed trips and conversion checks use exactly the same input values on both platforms.
+
+\begin{table}[!t]
+\caption{\label{tab:t6}Input Signal Groups (Feature List Version 5)}
+\centering
+\includegraphics{report_figs/tab6.pdf}
+\end{table}
+
+\subsubsection{Signal groups}
+Input signals are grouped by their source, because signals from the same device appear and disappear together. Table~\ref{tab:t6} lists the groups of the current feature list (version 5): 52 slots, of which 49 are in use. Only G1 (IMU) and G9 (clock) are required; together they provide 35 features in use, and the system runs with these alone. The earlier list had 77 slots; the groups that have no source on the prototype vehicle and no path to the label in the simulator (driver-input and EV signals, navigation, cabin sound) were removed, and the slot order is fixed in \texttt{protocol/ feature\_order.json}, whose version every model file records. In the prototype, G1, G9, and G10 are collected live, G2 comes from the phone's GPS when a phone is connected, and G5 and G6 are supplied by recorded or synthetic trips.
+
+\subsubsection{Procedure}\leavevmode
+\begin{lstlisting}
+P1: on start of ride (controller start-up)
+  t0 <- now();  reset ride state;  rest <- none
+  loop at 100 Hz:
+    if mode == REPLAY: s <- next_row(trip_file)
+    else:              s <- imu_read()      // acc + gyro x,y,z
+    s.t <- now() - t0
+    if stationary(s) for >= 3 min: rest <- active
+    elif rest == active:
+      re_exposure <- true; since_rest <- 0; rest <- none
+    send(P2, s)                                // QNX MsgSend
+  on message from P6 (context of phone i):
+    ctx[i].screen_on, ctx[i].attention,
+    ctx[i].override <- msg                   // forwarded to P4
+\end{lstlisting}
+
+
+
+\subsection{FR-02. Motion Data Processing and Feature Extraction}
+
+\subsubsection{Filtering and windows}
+The feature extraction process (P2) filters each acceleration axis with the ISO 2631-1 motion sickness weighting, which keeps the slow 0.1--0.5 Hz motion that causes sickness [4]. Each feature is computed over three window lengths: 10 seconds to reflect what is happening now, 1 minute, and 5 minutes to reflect the trend of the ride. In addition, cumulative values are kept from the start of the ride.
+
+\subsubsection{Main features}
+The 33 IMU features (G1) include the fore-aft, lateral, and vertical RMS of the weighted acceleration in each window; separate RMS values for deceleration and acceleration segments, because regenerative braking appears only in deceleration; jerk; yaw rate; counts of hard acceleration ($>$1.5 m/s$^2$), hard braking ($>$0.75 m/s$^2$), and sharp turns; the irregularity of these events; and the road slope. Four features describe the accumulated state:
+
+\begin{itemize}
+
+\item \textbf{MSDV:} $\mathrm{MSDV}(t)=\sqrt{\int_0^t a_w^2(\tau)\,d\tau}$, the total weighted motion since the start of the ride [4], and its increase over the last 5 minutes.
+
+\item \textbf{Oman predicted score:} the output of the Oman model [2], with a fast time constant of 66 s and a slow time constant of 502 s [3], and its change over the last 2 minutes.
+
+\item \textbf{Sensitization:} the slow state of the Oman model, which makes the same motion feel stronger after a long ride.
+
+\item \textbf{Sensory conflict:} a slot reserved for the output of the SVC model [5]; it is disabled in the current feature list.
+
+\end{itemize}
+
+The clock group (G9) adds the elapsed ride time, a re-exposure flag set when the vehicle moves again after a rest, and the time since the last rest, because re-exposure after a 10-minute rest leads to faster onset [3].
+
+\subsubsection{Missing values}
+When a group is unavailable, all of its features are set to NaN, not to zero. A zero can be a real value (for example, a vehicle speed of zero while the vehicle is stopped, or a fan level of zero when the fan is off), and mixing the two would confuse the model.
+
+\subsubsection{Procedure}\leavevmode
+\begin{lstlisting}
+P2: on each sample s (100 Hz)
+  a_w <- iso2631_weight(s.a)                  // 0.1-0.5 Hz
+  push(buf10s, buf1m, buf5m, a_w, s.w)
+  msdv2 <- msdv2 + |a_w|^2 * dt
+  oman.update(s, dt)                     // tau = 66 s, 502 s
+every 10 s:
+  x <- vector(52, NaN)
+  for win in {10s, 1m, 5m}:
+    x[rms_*_win] <- rms(buf_win, axis)
+  x[events_*] <- count_events(buf1m, buf5m)
+  x[msdv]     <- sqrt(msdv2)
+  x[oman_*]   <- oman.score, oman.slope_2m, oman.sensitization
+  x[clock_*]  <- ride_time, re_exposure, since_rest
+  for g in available_groups(): x[g] <- read(g)
+  send(P3, x)
+every 100 ms:
+  send(P6, MOTION(a_w.x, a_w.y, pred if any))   // 10 Hz (M02)
+\end{lstlisting}
+
+
+
+\subsection{FR-03. AI-Based Response Prediction}
+
+\subsubsection{Prediction target}
+The model predicts, for each of the three devices (fan, ambient, dots), the probability that this passenger would turn the device on within the next five minutes (the events that count as turning it on, and the cycles that count as not doing so, are defined in FR-05). Five minutes gives enough lead time for airflow to take effect and for the passenger to look away from the screen. The target is the passenger's \emph{reaction} rather than a sickness score for a practical reason: a MISC label exists only when a passenger reports a score, which real rides rarely provide, whereas every ride records which passenger turned which device on or off. A predictor of reactions can therefore keep learning from every vehicle after deployment. Each tier of FR-04 reads the output of its own device.
+
+\begin{table}[!t]
+\caption{\label{tab:t7}Model Kinds Evaluated by P3}
+\centering
+\includegraphics{report_figs/tab7.pdf}
+\end{table}
+
+\subsubsection{Base model from synthetic reactions}
+Before any vehicle has logs, a \emph{base model} is needed. It is built from synthetic rides in which simulated passengers react: every simulated person has a susceptibility, habits (how early and how readily they reach for each device), and a phone-use pattern, and turns devices on and off during the simulated ride. The labels are made from these events with the same rules that are later applied to real logs (FR-05), so a model trained on the synthetic world and a model updated from vehicles share one label definition. \textbf{Synthetic data are used for this step only.} After deployment the data are the vehicles' own ride logs, and the base model is personalized along the two axes of FR-05. Because those axes use different model families, one synthetic reaction world yields two bases:
+
+\begin{itemize}
+
+\item \textbf{GBM base (}\texttt{gbm3}\textbf{):} one LightGBM booster [6] on the 49 enabled features plus a device index, trained on the cycles in which the simulated passenger could have turned the device on. Monotone constraints are applied to features whose physical direction is known: MSDV, the Oman score, sensitization, the 5-minute fore-aft and lateral RMS, ride time, and personal sensitivity can only increase the output. It is the starting point of every vehicle in the few-shot axis.
+
+\item \textbf{In-context base (}\texttt{ctx\_*}\textbf{):} the two-stage network of FR-05. Its first stage is trained on a common synthetic population, and its second stage on synthetic passengers with several rides each, so that it learns \emph{how to read} a history. On the vehicle it is not trained further; it reads the real passenger's history. The base itself is later replaced by a common model trained centrally on real rides (FR-11).
+
+\end{itemize}
+
+Missing signals need no imputation in either base: LightGBM handles NaN inside its splits, and the network receives a presence flag for every feature.
+
+\subsubsection{Model kinds on the controller}
+P3 selects its evaluator from the \texttt{kind} field of \texttt{models.json} in the model folder and tells P4 the meaning of its output in the message subtype (Table~\ref{tab:t7}). A release always carries the thresholds that belong to its model (FR-10), so a model can never run with the thresholds of another.
+
+\paragraph{Inference per passenger}
+The 46 vehicle slots (G1, G2, G5, G6, G9) are computed once per cycle. For every registered phone i, P3 forms one input vector by filling the six passenger slots (G8, G10) for that phone and evaluates the model once. Personal devices use their own result; shared devices (the airflow unit and the vehicle display) use the maximum over all registered phones, so that the most sensitive passenger present determines the shared response, and the cost of a wrong airflow or ambient activation for the other passengers is low by design (FR-04). When no phone is registered, a default profile (sensitivity 1.0, population-mean MSSQ of 12.90) is used; the in-context model evaluates this row without history and stores no history for it.
+
+\subsubsection{Earlier stage: the risk model}
+The first version of the predictor estimated sickness itself: five LightGBM classifiers answer whether the highest MISC within the next five minutes will be at least k, for $k=2,\ldots,6$, with outputs corrected so that $P(\geq k)$ never increases with k. It is trained on synthetic trips whose MISC labels come from the Oman model, with a copy of the training data in which whole signal groups are removed with the probabilities in Table~\ref{tab:t6}, so that one model serves vehicles with different equipment. This model is no longer the deployed predictor, but it has two remaining uses. First, the TU Delft dataset contains MISC and no reactions, so the risk form is the only one that can be checked against real people; it is used to validate the motion features and the Oman-based core (Section VI). Second, the controller can still load it (\texttt{misc5}), with Tier 1 reading $P(\geq 3)$ and Tiers 2 and 3 reading $P(\geq 4)$.
+
+\subsubsection{Procedure}\leavevmode
+\begin{lstlisting}
+once, outside the vehicle (Python):
+  world <- simulate(persons with habits, rides, reactions)
+  L     <- reaction_labels(world)        // same rules as FR-05
+  GBM base:        LightGBM([x(49), device] -> on?, monotone)
+  in-context base: stage 1 on common persons;
+                   stage 2 on persons with several rides
+  thresholds <- lowest th per device with
+                false auto-ons/h <= 1.0 / 0.5 / 0.25  (held-out)
+  -> models/, models.json, thresholds.json  -> release (FR-10)
+on QNX (C++, P3), at startup:
+  kind <- models.json["kind"]             // gbm3 | ctx_* | misc5
+  refuse to start if feature_order_version differs
+every 10 s:
+  for i in registered_phones() or {default}:
+    x_i <- x_vehicle + passenger_slots(i)           // 52 slots
+    p[i] <- evaluate(kind, x_i, history(i))    // fan, ambient, dots
+  send(P4, p, subtype = RISK_RESPONSE3)
+  send(P7, LOG_INFER(x, p))        // 2 ms timeout, never blocks
+\end{lstlisting}
+
+
+
+The LightGBM kinds use the LightGBM 4.6.0 library built for QNX (\texttt{lib\_lightgbm.so}), so the trees are evaluated by the same code as in Python, including the handling of missing values. Models are loaded once at start-up; in the test above, loading five models took 95 ms, and one cycle for nine phones (nine rows, five models) took at most 0.90 ms, which is negligible compared with the 10-second period.
+
+\begin{table}[!t]
+\caption{\label{tab:t8}Intervention Policy}
+\centering
+\includegraphics{report_figs/tab8.pdf}
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t9}Device Tolerance Update Rules (All Devices)}
+\label{tab:tolerance}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{75.7pt}|>{\raggedright\arraybackslash}p{43.1pt}|>{\raggedright\arraybackslash}p{95.8pt}|}
+\hline
+\textbf{Passenger action} & \textbf{Interpretation} & \textbf{Effect}\\
+\hline
+Turns the device off within 30 s of activation & False alarm & \texttt{n[d] += 1}; no reactivation for 5 min\\
+\hline
+Turns the device off after 30 s & Possibly effective & No change; no reactivation for 5 min\\
+\hline
+Turns the device on while off & Missed event & \texttt{n[d] -= 1} (min.\ $-4$)\\
+\hline
+Turns the same device off within 30 s of activation 3 times in one ride & Unwanted & Device disabled for this ride\\
+\hline
+Any change & --- & $\mathrm{tol}[d]=0.4\tanh(n[d]/6)$, written to persistent storage\\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{FR-04. Three-Tier Adaptive Intervention}
+
+\subsubsection{Devices and tiers}
+Interventions are delivered by output devices, and the policy is evaluated per device. Every device has an ID: vehicle devices have fixed IDs (airflow unit, vehicle display), and each phone uses an identifier generated once by the application and stored on the phone. A device may register at any time during a ride with a \texttt{HELLO} message (FR-07). Devices are either shared, serving all passengers (airflow unit, vehicle display), or personal (a passenger's phone); the tier of a device is fixed by its type (Table~\ref{tab:t8}).
+Fig.~\ref{fig:hud} shows the vehicle display with the shared devices of Tiers 1 and 2, and Fig.~\ref{fig:app} shows the passenger's phone, which carries Tier 3.
+
+\begin{figure*}[!t]
+\centering
+\begin{tabular}{@{}c@{\hspace{0.012\textwidth}}c@{}}
+\includegraphics[width=0.494\textwidth]{report_figs/hud_straight.jpg} & \includegraphics[width=0.494\textwidth]{report_figs/hud_right.jpg}\\[-1pt]
+\footnotesize (a) & \footnotesize (b)
+\end{tabular}
+\caption{\label{fig:hud}The vehicle display (HUD simulator) in the demonstration, with its interface text translated into English: (a) a comfortable ride, with airflow and the ambient screen cue off and no turn ahead; (b) the right indicator set with the touch sensor before a curve, with airflow (Tier 1) and the ambient screen cue (Tier 2) on, so that the edge dots over the video move toward the turn before the vehicle turns. The left panel lists the three tiers with their switches for manual override, and the right panel shows the indicator, the longitudinal and lateral acceleration, and their last 30 s.}
+\end{figure*}
+
+\subsubsection{Cost of false alarms}
+The three interventions differ in how much a wrong activation disturbs the passenger. A wrong airflow activation is rarely noticed. A wrong ambient lighting activation puts a moving glow at the edge of the vehicle display in the passenger's peripheral view. A wrong visual cue activation moves dots over the content the passenger is watching, and after a few such errors the passenger is likely to disable the function. The policy layer (P4) therefore requires higher confidence, longer confirmation, and narrower conditions for more costly interventions (Table~\ref{tab:t8}).
+
+\subsubsection{Four layers against false alarms}
+
+\begin{itemize}
+
+\item \textbf{Threshold:} the threshold of device $d$ is \texttt{base\_th[tier(d)] + tol[d]}, where \texttt{base\_th} is the lowest value that keeps false automatic activations on held-out rides at or below the limit of the tier (1.0, 0.5, and 0.25 per hour) and can be changed without retraining, and $\mathrm{tol}[d]$ is the device tolerance of FR-05. Shared devices read the maximum risk over registered phones; a phone reads its own risk.
+
+\item \textbf{Hold time:} the probability must stay above the threshold for 1, 6, or 12 consecutive cycles (10 s, 1 min, 2 min) before the device is turned on. A single speed bump or lane change raises the probability only briefly.
+
+\item \textbf{Gate:} the airflow unit has no gate. The vehicle display is active only while the display is powered on. A phone is active only while its screen is ON and the passenger's attention is set (FR-07). If a gate closes, the device is turned off immediately.
+
+\item \textbf{Off condition and cooldown:} an active device is turned off only after its probability stays 0.10 below its threshold for 1 minute, which prevents flickering. After a manual off, the device is not reactivated for 5 minutes.
+
+\end{itemize}
+
+\subsubsection{Procedure}\leavevmode
+\begin{lstlisting}
+P4: every 10 s, on receiving p[i] (each phone i) from P3
+  for d in devices:
+    pt <- d.shared ? max_i p[i][input[tier(d)]]
+                   : p[d.phone][input[tier(d)]]
+    th <- base_th[tier(d)] + tol[d]            // FR-05
+    ok <- gate(d)          // none / display on / screen & attention
+    cnt[d] <- (pt >= th and ok) ? cnt[d]+1 : 0
+    low[d] <- (pt <  th - 0.10)  ? low[d]+1 : 0
+    if not on[d] and cnt[d] >= hold[tier(d)]
+       and now >= cool_until[d] and enabled[d]:
+      on[d] <- true;  send(P5, ON, d)
+    if on[d] and (low[d] >= 6 or not ok):
+      on[d] <- false; send(P5, OFF, d)
+  send(P5, HEARTBEAT)
+\end{lstlisting}
+
+
+
+\subsection{FR-05. Personalized Motion Sickness Assessment}
+
+Personalization is done at three levels: a questionnaire profile that works from the first ride, a per-device tolerance in the policy layer, and the personalization of the base model of FR-03 from the passengers' logged reactions. The third level has two axes, implemented behind the same output so that either can be released to a vehicle: in the few-shot axis the model of a vehicle is \emph{retrained} from a few of its rides and delivered to that vehicle through the hub, and in the in-context axis the model is the same everywhere and \emph{reads} the passenger's history. The two axes do not differ in where the weights are learned: in both, training is central and uses uploaded ride data. They differ in how the personal part reaches the vehicle: as a per-vehicle model polled from S3 in the first, and as a history kept inside the vehicle and used at inference in the second.
+
+\subsubsection{Passenger profile}
+The passenger profile (G10) is keyed by the phone's device ID and stores the MSSQ score, the derived sensitivity, EV experience, and vehicle type. Sensitivity is set from the MSSQ score entered in the application at the first use, as $\mathrm{sensitivity}=\mathrm{clip}\big(e^{0.3z},\,0.5,\,2.0\big)$, where $z$ is the MSSQ score standardised with the published MSSQ-Short norms. It is a model input and is not changed by the controller. An earlier rule that multiplied the sensitivity after a manual activation was removed, because it produced input combinations that the model never saw in training; behaviour observed during rides is used by the personalized predictors below instead. Vehicle type tells the model whether vehicle signals are empty because the vehicle does not have them or because they could not be read. Profiles are kept in the controller's persistent storage and written whenever they change.
+
+\subsubsection{Device tolerance}
+Tolerance is a property of an output device, not of a passenger. Every device --- the airflow unit, the vehicle display, and each phone --- has a tolerance $\mathrm{tol}[d]$ that is added to its threshold in FR-04; for a phone it is personal, and for a shared device it reflects the passengers who use that vehicle. The tolerance is derived from a counter $n[d]$: turning the device off within 30 s of activation counts as a false alarm reported by the passenger and increases $n[d]$ by one; turning the device on manually while it is off counts as a missed event and decreases $n[d]$ by one; turning it off later than 30 s leaves $n[d]$ unchanged, because the intervention may have been effective. The tolerance saturates, $\mathrm{tol}[d]=0.4\tanh(n[d]/6)$, with $n[d]$ bounded below at $-4$ (Table~\ref{tab:t9}). Any manual off starts a 5-minute cooldown, and three quick offs of the same device in one ride disable that device for the rest of the ride. $n[d]$ is stored in persistent storage with the device ID; the per-ride counters are reset at the start of each ride. The tolerance changes only the policy layer: the two tolerance slots of the model input (G8) are disabled in the current feature list, because they depend on how often interventions were active before and can be circularly related to the label.
+
+\subsubsection{Reactions as the learning signal}
+Both personalized predictors learn from the same events, recorded per passenger and device (0 fan, 1 ambient, 2 dots). A \emph{positive} is a moment after which the passenger turned the device on by hand within five minutes, or the automatic activation of the passenger's own visual cues that the passenger left on for more than 30 s. A \emph{negative} is an automatic activation that the passenger turned off within 30 s, or a cycle in which the device could have been turned on (registered, off, gate open) and nothing happened for five minutes. Ambiguous cycles are not used: the minutes before a shared device was turned on by another passenger, an automatic activation of a shared device that nobody touched, the two minutes after a manual off, and the last five minutes of a ride. The controller keeps a small sample of these events as \emph{tokens} (at most one positive and two negatives per passenger and device in a ride), and the server rebuilds the dense labels from the ride log with the same rules (FR-11).
+
+\subsubsection{Axis A: few-shot per-vehicle GBM with a gate}
+The model (\texttt{gbm3}) is one LightGBM booster whose input is the 49 enabled features plus a device index, evaluated three times per passenger to give the three probabilities. All vehicles start from the GBM base of FR-03. In every batch, and separately for every vehicle, five candidates are built from that vehicle's new rides and one is chosen by a \emph{gate}:
+
+\begin{itemize}
+
+\item \textbf{A} the model now in use; \textbf{B} A continued with 30 more trees on the new rides (learning rate 0.05 or 0.1); \textbf{C} A with the same tree shapes and leaf values refitted on the new rides (decay 0 or 0.5); \textbf{D} the common base continued with 60 trees on all labelled rides of the vehicle; \textbf{E} the previous model of the vehicle.
+
+\item \textbf{Validation set:} the most recent 20\% of the new rides (at least five rides), never used for fitting.
+
+\item \textbf{Acceptance:} a candidate replaces A only if its mean ROC-AUC over the devices is at least 0.01 above A, no device is more than 0.01 below A, and it beats A in at least 80\% of 200 bootstrap resamples of the validation rides. A device counts only with five or more positive events; a vehicle with fewer than ten positive events, or fewer than five new rides, keeps A. Among passing candidates the largest gain wins, and within 0.002 the one that changes least (A, C, E, B, D).
+
+\item \textbf{Thresholds:} refitted per device on the same validation rides as the lowest value that keeps false automatic activations at or below 1.0 (fan), 0.5 (ambient), and 0.25 (dots) per hour.
+
+\end{itemize}
+
+\begin{lstlisting}
+batch, for each vehicle v (Python, ml/personal/gate.py):
+  new   <- rides of v not seen by the previous gate run
+  if |new| < 5 or positive_events(v) < 10: keep A; continue
+  val   <- most recent 20% of new (>= 5 rides);  fit <- new - val
+  cand  <- {A, B(fit, lr), C(fit, decay), D(base, all - val), E}
+  for c in cand: roc[c] <- per-device ROC on val (>= 5 events)
+  pass  <- {c : mean(roc[c]) - mean(roc[A]) >= 0.01
+               and min_dev(roc[c] - roc[A]) >= -0.01
+               and bootstrap_wins(c, A, 200) >= 0.8}
+  pick  <- argmax gain over pass, ties -> least change; else A
+  th    <- per device: lowest th with false auto-ons/h <= limit
+  if pick != A: write run (model, th, gate report) -> release
+on QNX (P3, kind gbm3), every 10 s, for each phone i:
+  for dev in {0, 1, 2}:
+    p[i][dev] <- LGBM_predict(h, [x_i(enabled 49), dev])
+\end{lstlisting}
+
+
+\subsubsection{Axis B: in-context model}
+The in-context base of FR-03 is shared by all vehicles, and personalization happens on the controller: the model reads the passenger's own past tokens as an additional input. Its weights are learned centrally, first from synthetic rides (the base) and afterwards from the uploaded ride logs of all vehicles (FR-11), and every vehicle receives the same release; what differs between passengers is only the history file on the controller, which never leaves the vehicle. The model has two stages (Fig.~\ref{fig:arch}).
+
+\emph{Stage 1, feature encoder.} The 49 enabled features are standardised, clipped to $\pm5$, and missing values are replaced by zero and marked with 49 presence flags. The encoder maps this input to a 32-dimensional summary e. Two encoders are implemented: an MLP ($98\rightarrow128\rightarrow64\rightarrow32$, GELU) and an FT-Transformer [14], in which every feature becomes a token, a missing feature is replaced by a learned token, and the summary is the output at the class token. A linear head on e gives a history-free prediction $p_0$.
+
+\emph{Tokens.} A token is $c=[\,e\parallel\mathrm{onehot(device)}\parallel\mathrm{reaction}\,]$, 36 values, and comes only from the passenger's earlier rides. The most recent 128 tokens are used.
+
+\emph{Stage 2, context model.} Three context models are implemented: a GRU [15], whose final hidden state h (64 values) summarises the tokens in time order, with the output $p=\sigma(\mathrm{head}([\,W_q e\parallel h\,]))$; a transformer encoder [16] over the current situation and the tokens together (\texttt{attn}); and a cross-attention model in which a single query built from e attends to the tokens (\texttt{xattn}). With no tokens the model falls back to the common behaviour of stage 1.
+
+\begin{lstlisting}
+P3 (kind ctx_*), on start: load manifest.json, weights.bin (float32)
+when passenger i first appears in a ride:
+  T_i <- last 128 tokens of state/ctx/<phone id>.ctx
+  ctx_i <- prepare(T_i)      // gru: h_i; xattn: keys, values per layer
+every 10 s, for each phone i:
+  e_i <- stage1(z(x_i), m(x_i))               // summary, 32 values
+  p[i] <- stage2(e_i, ctx_i)                  // fan, ambient, dots
+P4, every 10 s: labeler.record(i, eligible[dev])   // FR-04 state
+P4, on OVR / automatic on-off: labeler.event(i, dev, on, by_user)
+at RIDE_END:
+  picks <- labeler.picks()    // <= 1 positive + <= 2 negatives
+  P3: for (i, seq, dev, y) in picks:          // per passenger, device
+        append token [e_i(seq), dev, y] to state/ctx/<phone id>.ctx
+\end{lstlisting}
+
+
+The history file of a passenger holds up to 1,024 tokens (about 140 kB), is written through a temporary file and a rename, and is ignored if it was written by a model with a different summary size. The context of a passenger is fixed during a ride, so the 10-second cycle evaluates only stage 1 and the output head for the GRU; no training runs on the vehicle. The trained weights are exported from PyTorch to a flat little-endian float32 file with a JSON manifest of tensor names and shapes.
+
+\begin{table}[!t]
+\caption{\label{tab:t10}Intervention Outputs}
+\centering
+\includegraphics{report_figs/tab10.pdf}
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t11}QNX Processes}
+\label{tab:processes}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{12.9pt}|>{\raggedright\arraybackslash}p{45.6pt}|>{\raggedright\arraybackslash}p{40.5pt}|>{\raggedright\arraybackslash}p{108.4pt}|}
+\hline
+\textbf{ID} & \textbf{Process} & \textbf{Period} & \textbf{Responsibility}\\
+\hline
+P1 & Data acquisition & 100 Hz & IMU read or trip replay (FR-01)\\
+\hline
+P2 & Feature extraction & 100 Hz / 100 ms / 10 s & Filtering, buffers, 52-slot feature vector, 10 Hz motion for cues (FR-02)\\
+\hline
+P3 & Inference & 10 s & Model evaluation per registered phone; passenger histories (FR-03, FR-05)\\
+\hline
+P4 & Policy & 10 s / event & Per-device decisions, device tolerance, reaction labeler (FR-04, FR-05)\\
+\hline
+P5 & Device manager & Event & Device registry, routing of tier commands, safe deactivation (FR-06)\\
+\hline
+P6 & Communication & Event, 1 s heartbeat & UART link to the ESP32-S3 BLE bridge (FR-07)\\
+\hline
+P7 & Logger & 200 ms / 1 s commit & Ride file on the SD card (FR-09)\\
+\hline
+P8 & Sync agent (sh) & Every 15 min & Log upload, model polling and installation (FR-09, FR-10)\\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{FR-06. QNX-Based IoT Device Control}
+
+\subsubsection{Output devices}
+The prototype has no physical actuator. Instead, the three interventions are delivered to two kinds of connected devices, as summarized in Table~\ref{tab:t10}. The HUD simulator on a development PC stands in for the vehicle's head-up display and climate system: it shows the directional ambient glow (Tier 2) and the airflow state (Tier 1), which in a real vehicle would be a command to the climate system. The passenger's Android phone shows the visual motion cues (Tier 3). Both devices connect to the controller over BLE (FR-07).
+
+\subsubsection{Process structure}
+Table~\ref{tab:t11} lists the processes of the controller. P1--P7 each run as a separate QNX process and communicate through QNX message passing (MsgSend / MsgReceive), so that a failure in one process does not stop the others (NFR-02, NFR-04). Data acquisition runs at the highest priority to keep the 100 Hz sampling stable.
+
+\subsubsection{Device management}
+The device manager (P5) keeps a registry of connected devices. A device announces its role (HUD or app) and its device ID with a \texttt{HELLO} message at any time during the ride, and P5 records both with the connection ID assigned by the BLE bridge. The connection ID changes on every reconnection, whereas the device ID is fixed, so tolerances and profiles are keyed by device ID and survive reconnection (FR-05). Commands are addressed to one device: when P4 changes the state of device d, P5 forwards the ON/OFF command only to d (Table~\ref{tab:t10}). When a device reconnects, P5 sends it its current state, so that the display always matches the policy state. When a phone disconnects, its visual cues are cleared on the phone side (FR-07), its registry entry is removed, and no other device inherits its role; shared devices continue with the remaining phones, or with the default profile when none remains.
+
+\subsubsection{Safe deactivation}
+P5 expects a heartbeat from P4 every 10-second cycle. If no command or heartbeat arrives for 30 seconds, P5 sends OFF for all tiers to all devices and reports the error. The system never sends commands to steering, braking, or other driving functions (NFR-02).
+
+\subsubsection{Procedure}\leavevmode
+\begin{lstlisting}
+P5: loop
+  msg <- MsgReceive(timeout = 30 s)
+  if timeout:
+    for d in registry: send(P6, d.conn, OFF_ALL)
+    log("safe off"); continue
+  switch msg.type:
+    HELLO(conn, role):
+      registry[conn] <- role
+      send(P6, conn, current_state(role))
+    BYE(conn): remove registry[conn]
+    DEVICE(d, state):
+      state_of[d] <- state
+      send(P6, conn_of[d], INTERVENTION(tier(d), state))
+    HEARTBEAT: last_p4 <- now
+\end{lstlisting}
+
+
+
+\subsection{FR-07. RF Communication and Mobile Device Integration}
+
+\begin{table}[!t]
+\caption{\label{tab:t12}Message Types between Controller and Devices}
+\centering
+\includegraphics{report_figs/tab12.pdf}
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t13}BLE GATT Profile of the Bridge}
+\centering
+\includegraphics{report_figs/tab13.pdf}
+\end{table}
+
+\subsubsection{BLE bridge}
+RF communication uses Bluetooth Low Energy (BLE). Because the QNX board support package for the Raspberry Pi 4 does not list the onboard Bluetooth as supported [10], an ESP32-S3 development board serves as a BLE bridge. It is connected to the UART pins (TX, RX, GND) of the Raspberry Pi with jumper wires, and the communication process (P6) opens it as a serial device through the QNX serial driver. The link uses UART3 of the Raspberry Pi (\texttt{/dev/ser3}, GPIO4/5, 3.3 V) at 115,200 bit/s, 8N1; the mini UART (\texttt{/dev/ser1}) is the QNX console and is not used. A UART frame is \texttt{<id>|<json>} followed by a line break, where id is the bridge's connection index (0--8) or \texttt{ALL}, and a frame is at most 512 bytes.
+
+The ESP32-S3 firmware runs a BLE GATT server with one service and two characteristics: an RX characteristic that the devices write to, and a TX characteristic through which the bridge sends notifications. It accepts several connections at the same time (up to nine on the ESP32-S3 [11]; the NimBLE connection limit is raised from its default of 3 to 9 in the firmware configuration), so several passengers' phones and the HUD simulator can be connected together. Both characteristics require an encrypted link: the bridge uses LE Secure Connections with Just Works pairing and stores bonds in flash, so a phone pairs once and reconnects without user action, and the first HUD connection triggers the operating system's pairing dialog through Web Bluetooth. A device that does not send \texttt{HELLO} within 5 seconds of connecting is disconnected by the bridge. Table~\ref{tab:t13} summarizes the GATT profile. On the UART side, every frame carries the connection ID of the device, in the form \texttt{<id>|<json>}, so that P6 knows which device sent a message and can address a message to one device or to all devices. The bridge also reports connection and disconnection events to P6.
+
+Messages are short JSON objects separated by line breaks (Table~\ref{tab:t12}). Messages longer than one BLE packet are split by the sender and joined again at the line break by the receiver. Every message is a JSON object with a type field t; the protocol version is sent once in \texttt{HELLO}. Examples of each type:
+\begin{lstlisting}
+M00 {"t":"HELLO","role":"app","dev":"5f3a...","v":1}
+M01 {"t":"INT","tier":3,"on":true}
+M02 {"t":"MOT","ax":0.12,"ay":-0.31,"pax":0.3,"pay":-0.5}
+M03 {"t":"SCR","on":true,"att":false}
+M05 {"t":"OVR","dev":"display-01","on":false}
+M06 {"t":"PROF","mssq":12.5,"sens":1.2}
+M07 {"t":"HB","seq":231}
+M08 {"t":"SYM","misc":3}
+M09 {"t":"GPS","spd":12.34,"brg":87.5,"acc":3.2}
+M10 {"t":"RISK","p":[0.99,0.86,0.55,0.03,0.00]}
+\end{lstlisting}
+
+
+\begin{figure*}[!t]
+\centering
+\setlength{\tabcolsep}{0.006\textwidth}
+\begin{tabular}{ccccc}
+\includegraphics[height=2.55in]{report_figs/app_icon.jpg} & \includegraphics[height=2.55in]{report_figs/app_home.jpg} & \includegraphics[height=2.55in]{report_figs/app_dashboard.jpg} & \includegraphics[height=2.55in]{report_figs/app_cue_stopwatch.jpg} & \includegraphics[height=2.55in]{report_figs/app_cue_chat.jpg}\\[-1pt]
+\footnotesize (a) & \footnotesize (b) & \footnotesize (c) & \footnotesize (d) & \footnotesize (e)
+\end{tabular}
+\caption{\label{fig:app}The Android passenger application on a phone, with its interface text translated into English: (a) the application on the home screen; (b) Home after connecting to the vehicle, with the state of each tier and the switches for manual override; (c) Dashboard, with the interventions of this ride, the sickness risk predicted by the controller (MISC $\geq$ 3, 4, and 5) over the last 30 minutes, and the connection state; (d), (e) Tier 3 visual motion cues, drawn as dots at the screen edges over other applications (a stopwatch and a messaging app, with names blurred).}
+\end{figure*}
+
+\subsubsection{Android application}
+The Android application connects to the BLE bridge as a BLE central and provides the following functions (Fig.~\ref{fig:app}):
+
+\begin{itemize}
+
+\item \textbf{Permissions:} at the first use, the application asks for the Bluetooth scan and connect permissions and for the ``display over other apps'' permission.
+
+\item \textbf{Connection:} a foreground service scans for and connects to the bridge, sends \texttt{HELLO} with the app role, and reconnects automatically, so that the link is kept while the passenger uses other applications.
+
+\item \textbf{Profile setup:} the MSSQ questionnaire at the first use, sent with M06.
+
+\item \textbf{Status:} the current state of each intervention (M01) and the phone's own model outputs (M10).
+
+\item \textbf{Visual motion cues:} while Tier 3 is active, a transparent overlay window that does not take touch input is drawn on top of the current application, and dots move along the screen edges with the vehicle acceleration received by M02, in the same way as Apple's Vehicle Motion Cues.
+
+\item \textbf{Manual override:} toggles for the passenger's own visual cues and for the shared devices (airflow, ambient lighting), available in the application and in its persistent notification, sent with M05; an override is attributed to the device it targets and is logged as a reaction of the passenger who made it (FR-05).
+
+\item \textbf{Data for learning:} with the passenger's consent, a MISC score entered by touch (M08) and the phone's GPS speed (M09).
+
+\end{itemize}
+
+Every registered phone is treated alike: its profile (M06) is used for its own risk estimate, its screen state and attention (M03) gate its own visual cues, and its overrides (M05) update the tolerance of the device they target and are logged as its owner's reactions. The application checks the screen state once per second: the screen is ON while the phone is interactive and unlocked, and attention is set while the screen is ON, except during a phone call or while the proximity sensor is covered (phone face-down or in a pocket); both flags are sent whenever either changes. Camera-based gaze estimation is not used, for privacy (NFR-03) and because a cue drawn on a screen nobody is watching costs little, whereas withholding a cue from a passenger who is watching is the expensive error; the gate is therefore deliberately permissive.
+
+\subsubsection{HUD simulator}
+The HUD simulator is a full-screen web page on a development PC that connects to the bridge through the Web Bluetooth API in Google Chrome and sends \texttt{HELLO} with the HUD role. The page is served from a local HTTP server (\texttt{localhost}), because Web Bluetooth requires a secure context, and the first connection is started by a button click as the API requires. After a disconnection the page shows a disconnected state and a reconnect button; because Web Bluetooth starts a connection only from a user gesture, the passenger or operator clicks it to choose the bridge again.
+
+It draws a simplified driving HUD (speed and navigation placeholders) and shows an airflow icon when Tier 1 is active. While Tier 2 is active, a soft glow appears at the edge of the display on the side toward which the vehicle is accelerating (fore-aft on the top or bottom edge, lateral on the left or right edge), with its intensity following the magnitude of the weighted acceleration received by M02 at 10 Hz; it fades in and out over about one second. When the message carries predicted acceleration from the planned route, which only replayed trips provide in the prototype, the glow uses the predicted values, so that it moves slightly before the vehicle does and acts as an anticipatory cue; otherwise it follows the current acceleration.
+
+Manual override buttons on the HUD send M05 for the airflow unit and the vehicle display, and the page reports its display state with M03 (on while the page is open and visible), which is the gate of the vehicle display (FR-04).
+
+\subsubsection{Failure handling}
+Two watchdogs are used: an internal one between P4 and P5 (10-second cycle, 30-second timeout, FR-06) and a link-level one between the controller and each device, described here. All devices and the controller send M07 every second. If no message is received for 5 seconds, the device clears its interventions, shows a disconnected state, and tries to reconnect.
+
+On the controller side, the bridge reports the disconnection and P5 removes the device from the registry; a disconnected phone's cues are already cleared on the phone, and shared devices continue with the remaining phones or the default profile (FR-06).
+
+\subsubsection{Procedure}\leavevmode
+\begin{lstlisting}
+ESP32-S3 bridge:
+  on BLE connect(id):      uart_send("id|CONNECT")
+  on BLE disconnect(id):   uart_send("id|DISCONNECT")
+  on RX write(id, bytes):  forward "id|" + line
+  on UART line "id|DROP":  disconnect(id)
+  on UART line "id|json":
+    if id == ALL: notify all; else notify id
+P6 (QNX):
+  loop:
+    on UART line "id|payload":
+      if payload == CONNECT:      hello_due[id] <- now + 5 s
+      elif payload == DISCONNECT: send(P5, BYE(id))
+      else:
+        m <- parse_json(payload); last_rx[id] <- now
+        if m.t == HELLO:
+          del hello_due[id]; send(P5, HELLO(id, m.role, m.dev))
+        else: send(P4, m)                     // M03, M05, M06
+    on command from P5: uart_send(conn + "|" + json)
+    on MOTION from P2 (every 100 ms):
+      for d in devices_with_cues_on():   // tier-3 phones, tier-2 display
+        uart_send(d + "|" + M02)
+    every 1 s: uart_send("ALL|" + M07)
+    if any hello_due[id] < now: uart_send(id + "|DROP")
+\end{lstlisting}
+
+
+
+\subsection{FR-08. System Evaluation and Integrated Demonstration}
+
+\subsubsection{Prediction evaluation}
+All metrics are computed on passengers not seen during training. The models are evaluated by ROC-AUC per device on cycles in which the passenger could have turned the device on, on vehicles and passengers held out from training. A personalized model is always compared with its base on the same rides, which isolates the gain of personalization. For the in-context model, three diagnostic runs separate what the history contributes: no history, the history of another passenger, and the history with the reaction bit removed. Because no public dataset contains reactions, the link from motion to sickness is checked separately with the risk form of the model (FR-03) on the TU Delft data, with person-level 5-fold cross-validation and PR-AUC as the main metric.
+
+\subsubsection{Policy evaluation}
+The policy layer is evaluated by replaying held-out rides through a Python copy of the P4 rules, which is tested against the C++ policy. A false automatic activation is one that the passenger did not want: no manual activation of that device follows within five minutes. Thresholds are always selected on rides that were not used for fitting.
+
+\subsubsection{Conversion check}
+Every released model is checked on the Raspberry Pi against the PC before it is assigned to a vehicle. For the LightGBM kinds, a fixed set of feature vectors in binary form (FR-01), including NaN values, zero values treated as missing, and values just above and below split thresholds, is evaluated on both sides; the release is accepted when the maximum absolute difference in all probabilities is below $10^{-6}$ and all tier decisions are identical. For the in-context kinds, where the C++ code replaces PyTorch rather than sharing a library with it, the summary e, the history-free output $p_0$, and the final output p are compared for 0, 5, and 128 tokens, and the limit is $10^{-5}$.
+
+\subsubsection{Integrated demonstration}
+A recorded or synthetic trip is replayed on the Raspberry Pi (P1 in replay mode), or the IMU is read live, while the Galaxy S22+ runs the Android application and a development PC shows the HUD simulator, both connected to the controller through the BLE bridge. The demonstration shows, in order: the model output rising with accumulated motion, the airflow icon appearing on the HUD, the ambient glow appearing and moving to the side of each acceleration, visual motion cues appearing over a video playing in another application on the phone, a second phone with a different profile receiving its own cue decision, a manual off raising the tolerance of the device that was turned off, safe deactivation when the BLE connection is lost, and, after the ride, the ride file being uploaded to the hub and a newly assigned model being installed for the next start.
+
+\subsection{FR-09. Ride Logging and Log Upload}
+
+\subsubsection{Logger}
+The logger (P7) writes one SQLite file per ride. It must never slow the control path, so it is fed in two ways that cannot block a sender. Raw samples reach it through a single-producer, single-consumer shared-memory ring that P1 writes without locks (3,000 slots, 30 s of samples); the other processes send their records with a 2 ms timeout and only count a failure. Inside P7, a receive thread (priority 11) copies each message into a fixed queue and replies at once, and a writer thread (priority 9), the only thread that touches the disk, empties the ring and the queue every 200 ms and commits once per second, so a power cut loses at most about one second. P7 sends messages to no other process, which rules out a deadlock cycle.
+
+\begin{table}[!t]
+\caption{\label{tab:t14}Tables of the Ride File}
+\centering
+\includegraphics{report_figs/tab14.pdf}
+\end{table}
+
+\subsubsection{Ride file}
+Table~\ref{tab:t14} lists the tables; the schema is a single SQL file in \texttt{protocol/} that the C++ logger embeds at build time and the Python server reads. A ride is identified as \texttt{<device>-<session>-<ride>}, because the Raspberry Pi has no real-time clock and wall time is unreliable before network time is obtained. When a ride ends, the file is checkpointed, closed, and renamed from \texttt{.open.sqlite} to \texttt{.sqlite}; a file left open by a power cut is checked and closed as recovered at the next start. One hour of driving takes about 10 MB.
+
+\subsubsection{Upload}
+The sync agent (P8) uploads closed ride files that have no \texttt{.uploaded} or \texttt{.rejected} marker. The file itself goes directly to S3 through a presigned URL; the API only issues the URL and, afterwards, verifies and indexes the object. The signature covers the object key, the size, the SHA-256 checksum, and an \texttt{If-None-Match} condition, so a URL can store exactly the announced content exactly once.
+\begin{lstlisting}
+P8 (sh + curl), for each closed ride file f without a marker:
+  r <- POST /api/uploads {ride_id, sha256(f), size(f)}
+  if r == exists: touch f.uploaded; continue
+  PUT r.url (headers from r)  <-  f          // straight to S3
+  c <- POST /api/uploads/<ride_id>/complete {sha256}
+  if c in {200, 201}: touch f.uploaded
+  elif c in {409, 422}: touch f.rejected     // never sent again
+  else: retry in the next round
+server, on complete:
+  read uploads/<ride_id> from S3; check name, schema version,
+    integrity, required tables, closed flag, sha256
+  ok:  move to rides/<ride_id>.sqlite; write Parquet index rows
+  bad: move to quarantine/; answer 422
+\end{lstlisting}
+
+
+A ride file is deleted from the vehicle only when storage runs low and only if it carries the \texttt{.uploaded} marker, so a file exists on the vehicle until the hub holds a verified copy.
+
+\subsection{FR-10. Model Release and Polling}
+
+\subsubsection{Release}
+A release is an immutable folder: \texttt{release.json} (release ID, model run, model kind, feature list version), \texttt{FILES} (one line of SHA-256, size, and path per file), \texttt{models/}, and \texttt{config/} with the thresholds and the policy file. \texttt{publish} uploads the folder to \texttt{releases/<id>/} in the bucket and writes \texttt{FILES} last, so its presence means the release is complete; publishing different content under an existing ID is refused. \texttt{assign} writes \texttt{releases/assign/<device>.json} (or \texttt{default.json} for all vehicles) with the release ID and the previous one, which makes a rollback a second \texttt{assign}.
+
+\subsubsection{Polling and installation}
+\leavevmode
+\begin{lstlisting}
+P8, after uploads, every 15 min (started with the controller):
+  if clock not set (no NTP yet): exit 4      // TLS would fail
+  a <- GET <hub>/releases/assign/<DEVICE_ID>.json
+       (else default.json);  id <- a.release_id
+  if id == deploy/CURRENT: done
+  if deploy/releases/<id> missing:
+    GET releases/<id>/FILES and every listed file
+        -> deploy/releases/<id>.part/
+    verify size and sha256 of every file; on mismatch: discard
+  if a ride is open: keep release, no switch   // next start
+  else: PREVIOUS <- CURRENT; CURRENT <- id    // tmp + rename
+start script: release <- CURRENT (PREVIOUS if CURRENT is broken)
+  P3 --models releases/<id>/models; P4, P7 --config .../config
+\end{lstlisting}
+
+
+The agent only switches a pointer between rides; a running ride always finishes with the model it started with, and the ride file records the release ID it used.
+
+\subsection{FR-11. Batch Learning from Ride Logs}
+
+\subsubsection{Labels}
+The batch rebuilds reaction labels from the ride logs with the rules of FR-05. P4 writes into the \texttt{ctx} table the two facts the rules need: for every cycle, whether each device could have been turned on (\texttt{LAB\_CYC}), and for every on/off event, the device, the time, and whether a person or the policy caused it (\texttt{LAB\_EV}). The server-side label builder reads these rows from the ride file or from the Parquet index and produces one dense row per passenger, cycle, and device (label and weight), and the same tokens the controller selected; a test replays the C++ labeler and the Python builder on the same events and requires identical positives and negatives.
+
+\subsubsection{Batch}
+\leavevmode
+\begin{lstlisting}
+weekly, on the EC2 instance (one batch process):
+  index new rides (Parquet tables under device=/date=)
+  L <- reaction_labels(index)                    // dense labels
+  Axis A, for each vehicle v, one after another:
+    run <- gate(v, base, current[v], previous[v], rides of v)
+    if run.picked != A: release(run); assign(run, device = v)
+  Axis B (one common model; replaces the synthetic base):
+    continue training of the common model on L (all vehicles)
+    pick thresholds on held-out vehicles (false auto-ons/h)
+    export weights; parity check PC = QNX (FR-08)
+    if not worse than current on held-out vehicles:
+      release(run); assign(run, device = default)
+\end{lstlisting}
+
+
+Axis B needs no batch to \emph{personalize}, since that happens on the controller. A model update is still required, however. The common model released first is the base built from synthetic rides, and it has to be replaced by a model trained on real rides once enough logs have arrived, and refreshed afterwards. This training is central and uses the logs of all vehicles, as in axis A; its result reaches the vehicles as one release assigned to all of them instead of one release per vehicle. Such an update has a cost that axis A does not have: the summaries stored in a passenger's history were produced by the encoder of the old model, so the histories have to be rebuilt for the new one. The server can recompute them from the model inputs logged in every ride (table \texttt{infer}) and deliver them with the release; this step is designed but not implemented. Until it is, histories collected under the old model cannot be relied on after an update (the controller detects only a change of the summary size) and have to be collected again.
+
+The whole batch is one process on the one instance: it trains the common model and then runs the gate of axis A vehicle by vehicle. In both axes the last step before a release is a comparison against the model in use on data that was not used for fitting, and a release is a new immutable object, so the previous model always remains available. Synthetic data do not enter the batch: they were used once, for the bases.
+
+\begin{table}[!t]
+\caption{\label{tab:t15}Persistent Data on the Controller}
+\centering
+\includegraphics{report_figs/tab15.pdf}
+\end{table}
+
+\subsection{Non-Functional Requirements}
+
+\begin{itemize}
+
+\item \textbf{NFR-01:} the full pipeline runs within each 10-second cycle, and P1 runs at the highest priority to keep 100 Hz sampling. The BLE link uses 1-second heartbeats, automatic reconnection, and a bridge that supports several simultaneous connections. The vehicle needs no network during a ride: logging is isolated from control (FR-09), and uploads and model polling run in a low-priority agent between rides (FR-10).
+
+\item \textbf{NFR-02:} hold times, gates, off conditions, and cooldowns limit unnecessary activation; P5 sends OFF to all devices when commands stop; passengers can override every device; no driving function is controlled. A new model is installed only between rides, with a checksum check and a retained previous release.
+
+\item \textbf{NFR-03:} profiles, tolerances, and passenger histories are stored on the controller, keyed by a random device ID. The BLE link is encrypted and bonded (FR-07). No audio or camera images are captured, and ride logs contain speed but no position. MISC scores are sent only by passengers who agreed to log collection.
+
+\item \textbf{NFR-04:} acquisition, feature extraction, inference, policy, device control, communication, and logging are separate processes (Table~\ref{tab:t11}). A new model, including one of a different kind, only requires a new release, and new signal groups can be added as NaN-capable inputs.
+
+\end{itemize}
+
+\section{Architecture Design}
+
+This section gives the design of the whole system: how it is divided, what each part stores, and how the parts talk to each other. Fig.~\ref{fig:arch} shows the architecture, and Section IV gives the procedures inside each part.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics{report_figs/fig3.pdf}
+\caption{\label{fig:arch}System architecture. The vehicle and the training side meet only at the hub (Amazon S3): ride logs go up and model releases come down, both started by the vehicle between rides. Synthetic rides enter only once, to build the base models that the two axes (few-shot, in-context) then personalize; they are generated by the simulator from specifications produced with the Claude API, which the system calls as an external service. The phone and the HUD web display reach the controller through the BLE bridge (ESP32-S3), which is not drawn.}
+\end{figure*}
+
+\subsection{Overview and Design Principles}
+
+The system has four areas. The \emph{vehicle} holds the IMU, the QNX controller on the Raspberry Pi 4, and the ESP32-S3 BLE bridge. The \emph{passenger devices} are the Android application and the HUD web display. The \emph{hub} is one S3 bucket. The \emph{training side} is one EC2 instance that runs the log API (FastAPI) and, as a single process, the batch that learns from the logs; synthetic rides are generated offline and enter the training side as files. Five principles shaped the design.
+
+\begin{enumerate}
+\item \textbf{The vehicle is complete without a network.} Sensing,  inference, decisions, device control, and logging run on  the controller. The network is used only between rides  and only by a separate low-priority agent.
+\item \textbf{The hub is the only meeting point.} Vehicles never call  the training code and the training side never reaches into  a vehicle. Both sides read and write objects in S3, so  neither needs the other to be running.
+\item \textbf{Objects are immutable.} A ride file and a release are  written once and never changed; an assignment file is  the only object that is overwritten. Retries and repeated  runs therefore give the same result.
+\item \textbf{A model travels with its thresholds.} A release contains  the model, its thresholds, and the policy file, and the  vehicle switches all of them together.
+\item \textbf{One output contract.} Every model kind reports either  five risk levels or three device probabilities with a  subtype (FR-03), so models of different kinds can be  released to the same controller without changing the  policy.
+\end{enumerate}
+
+\subsection{Vehicle Subsystem}
+
+The controller software is seven QNX processes and one agent (Table~\ref{tab:t11}). The control path P1$\rightarrow$P2$\rightarrow$P3$\rightarrow$P4$\rightarrow$P5$\rightarrow$P6 uses synchronous QNX message passing with priorities that fall along the path (40, 30, 20, 15, 14, 12), so a later stage can never delay sampling. P7 (priority 11 and 9) and P8 run below all of them. The controller keeps three fixed folders, summarised in Table~\ref{tab:t15}; they are separated by who writes them, so that a model installation can never overwrite passenger state and a restart never loses it.
+
+\begin{table}[!t]
+\caption{\label{tab:t16}Layout of the Hub Bucket}
+\centering
+\includegraphics{report_figs/tab16.pdf}
+\end{table}
+
+\subsection{Hub}
+
+The hub is a single versioned and encrypted S3 bucket (Table~\ref{tab:t16}). A vehicle holds no AWS credentials. To upload, it asks the API for a presigned URL and sends the file straight to S3 (FR-09). To download, it reads the release prefix over HTTPS without credentials: a release contains model weights and thresholds but no personal data, and the vehicle checks every file against the checksum list before using it (FR-10). Keeping the assignment as a file in S3, rather than as an API answer, means that a vehicle can still fetch its model while the EC2 instance is stopped.
+
+\emph{Cost and response time.} Object storage is acceptable as the meeting point on both counts because of how the vehicle uses it. A ride is uploaded as one file after it has ended, so a vehicle issues one \texttt{PUT} per ride and not one request per sample or per cycle (the server adds a handful of requests per ride to verify, move, and index the file). S3 charges per request and per stored gigabyte and does not charge for inbound data [18]. With the figures of Section III (10 MB per driving hour; two hours and two rides a day), one vehicle adds about 0.6 GB and 60 uploads a month, and its polling adds a few hundred reads of a small assignment file. At list prices (S3 Standard in the Sydney region about 0.025 USD per GB-month; requests in the order of 0.005 USD per 1,000 uploads and 0.0004 USD per 1,000 reads, the US East prices, from which regional prices differ slightly), this is about 0.02 USD per vehicle in the first month, almost all of it storage; it grows with the stored volume to about 0.2 USD a month after a year of rides, before the move to infrequent-access storage (Table~\ref{tab:t16}). Sending every 10-second record as its own object would need 360 times as many upload requests for the same bytes. The releases built so far are about 1 MB or less, far inside the 100 GB of outbound data that are free each month. Response time is not on any critical path: the control loop never waits for the network (NFR-01), and uploads and polling run between rides with a period of 15 minutes, against a typical S3 latency of 100 to 200 ms for small objects and a supported rate of at least 3,500 write requests per second per prefix [19]. The upload time of a ride file is therefore set by the vehicle's own link, not by the hub. These figures are list prices and published service figures; the single AWS run of Section VI moved one ride and did not measure them.
+
+\subsection{Interactions}
+
+\emph{Log upload.} (1) P7 closes the ride file. (2) P8 sends the ride ID, checksum, and size to \texttt{POST /api/uploads}. (3) The API answers with a presigned S3 URL, or says that the ride already exists. (4) P8 sends the file to S3 with \texttt{PUT}. (5) P8 calls \texttt{/complete}; the API reads the object, verifies it, moves it to \texttt{rides/}, and adds it to the Parquet index. (6) P8 marks the file as uploaded.
+
+\emph{Model release.} (1) The batch writes a new model run. (2) \texttt{publish} stores it as \texttt{releases/<id>/}. (3) \texttt{assign} points a device, or all devices, to that ID. (4) At its next round, P8 reads its assignment, downloads the files it lacks, and verifies them. (5) If no ride is open it switches \texttt{CURRENT}; otherwise it waits. (6) At the next start, P3, P4, and P7 load the release.
+
+\subsection{Learning Subsystem}
+
+The training side works in two phases. In the first, done once, the two base models of FR-03 are built from synthetic rides; this is the only use of synthetic data. In the second, repeated for as long as vehicles drive, uploaded ride logs personalize the base along the two axes of FR-05. Both axes train centrally, in the one batch process on the instance: axis A produces a model per vehicle, and axis B replaces the synthetic base by a common model trained on real rides (FR-11); only the personal part differs, a per-vehicle release in A and a history kept in the vehicle in B. Synthetic rides are produced offline by the Python simulator, and synthetic data generation is connected to the Claude API. The descriptions of persons, vehicles, driving situations, and reaction habits that the simulator samples from are generated with Claude, and a calibration tool (\texttt{ml/synth}) calls the Claude Messages API (model \texttt{claude-opus-5-5}, structured output through a Pydantic schema) with summary statistics of real and simulated drives and receives candidate changes to the simulator configuration. The tool applies a candidate only within fixed bounds, generates a small dataset with it, and adopts it only if it lowers the Kolmogorov--Smirnov distance to the real distributions. Only aggregate statistics (quantiles, KS values, ratios) are sent; ride rows, device IDs, and personal MSSQ or MISC values are rejected by a check before the request (NFR-03). The reaction world used here has 400 persons with 20 rides each for the bases. Since real reaction logs are not yet available in number, the evaluation in Section VI also needs simulated vehicles to stand in for them: a fleet of 20 vehicles with 48 trips each (80 persons, 2,681 person-rides, 357,276 rows), generated separately from the persons of the bases. Uploaded ride logs are converted to Parquet tables partitioned by device and date and are read in place with DuckDB, so the API and the batch share one copy of the data and no database server is needed on the instance. Both axes end in the same release format; which one a vehicle uses is decided only by its assignment.
+
+\subsection{Directory Organization and Modules}
+
+The repository is organised by module rather than by language, so that every box of Fig.~\ref{fig:arch} has one place in the tree. Table~\ref{tab:t18} lists the directories with their main source files and the module of Fig.~\ref{fig:arch} that each implements, and Table~\ref{tab:modules} describes each module: its purpose and function, the location of its source code, its main classes, and what it takes from outside the project and why. All modules share one contract in \texttt{protocol/\allowbreak }: the message schema, the BLE identifiers, the feature order, and the ride-file schema are written there once, and \texttt{gen\_cpp.py} generates the C++ header (\texttt{protocol\_gen.hpp}) from them, so that the controller, the applications, and the training code cannot drift apart.
+
+\begin{table*}[!t]
+\caption{\label{tab:t18}Directory Organization (Branch \texttt{feat/\allowbreak cloud-b})}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{70pt}|>{\raggedright\arraybackslash}p{210pt}|>{\raggedright\arraybackslash}p{120pt}|>{\raggedright\arraybackslash}p{55pt}|>{\raggedleft\arraybackslash}p{24pt}|}
+\hline
+\textbf{Directory} & \textbf{Main files} & \textbf{Module (Fig.~\ref{fig:arch})} & \textbf{Language} & \textbf{Lines}\\
+\hline
+\texttt{controller/\allowbreak qnx} & \texttt{p1\_acq.cpp}, \texttt{p2\_feat.cpp}, \texttt{p3\_infer.cpp}, \texttt{p4\_policy.cpp}, \texttt{p5\_devmgr.cpp}, \texttt{p6\_comm.cpp}, \texttt{p7\_logger.cpp}; \texttt{ipc.hpp}, \texttt{messages.hpp}, \texttt{rf\_messages.hpp} & QNX processes P1--P7: feature engineering, inference, device control, local storage & C++17 & 3,260\\
+\hline
+\texttt{controller/\allowbreak common} & \texttt{imu.cpp}, \texttt{features.cpp}, \texttt{filters.hpp}, \texttt{inference.cpp}, \texttt{gbm3.cpp}, \texttt{ctx\_model.cpp}, \texttt{ctx\_history.cpp}, \texttt{ctx\_label.cpp}, \texttt{policy.cpp}, \texttt{devmgr.cpp}, \texttt{comm.cpp}, \texttt{ride\_log.cpp}, \texttt{sample\_ring.cpp}, \texttt{store.cpp} & Logic of P1--P7 without QNX calls, shared with the tests & C++17 & 6,020\\
+\hline
+\texttt{controller/\allowbreak config} & \texttt{policy.json}, \texttt{thresholds.json}, \texttt{imu\_mount.json} & Policy rules, thresholds, IMU mounting & JSON & --\\
+\hline
+\texttt{controller/\allowbreak bringup} & \texttt{start.sh}, \texttt{stop.sh}, \texttt{deploy.sh}, \texttt{sync.sh}, \texttt{uart3.sh} & Start-up, release installation, sync agent (P8) & POSIX sh & 590\\
+\hline
+\texttt{controller/\allowbreak tests}, \texttt{tools} & \texttt{test\_*.cpp}, \texttt{*\_sim\_test.py}, parity and replay tools & Unit tests and process simulations & C++, Python & 6,220\\
+\hline
+\texttt{firmware/\allowbreak bridge} & \texttt{mermaid\_bridge/\allowbreak mermaid\_bridge.ino}, \texttt{tools/\allowbreak ble\_check.py} & BLE bridge (ESP32-S3) & C++ (Arduino), Python & 660\\
+\hline
+\texttt{apps/\allowbreak android} & \texttt{link/\allowbreak BleLink.kt}, \texttt{link/\allowbreak RfSession.kt}, \texttt{service/\allowbreak LinkService.kt}, \texttt{overlay/\allowbreak CueOverlay.kt}, \texttt{overlay/\allowbreak MotionDotsView.kt}, \texttt{ui/\allowbreak Home.kt}, \texttt{ui/\allowbreak Dashboard.kt}, \texttt{ui/\allowbreak Onboarding.kt} (under \texttt{app/\allowbreak src/\allowbreak main/\allowbreak java/\allowbreak com/\allowbreak mermaid/\allowbreak passenger}) & User phone (Fig.~\ref{fig:app}) & Kotlin & 5,060\\
+\hline
+\texttt{apps/\allowbreak hud-web} & \texttt{display.html}, \texttt{hud.html}, \texttt{app.html}; \texttt{js/\allowbreak display.js}, \texttt{js/\allowbreak hud.js}, \texttt{js/\allowbreak rflink.js}, \texttt{js/\allowbreak motiondots.js}, \texttt{js/\allowbreak demo.js} & User HUD (Fig.~\ref{fig:hud}) & JavaScript, HTML & 2,030\\
+\hline
+\texttt{server} & \texttt{app.py}, \texttt{storage.py}, \texttt{ridefile.py}, \texttt{parquet\_db.py}, \texttt{reaction\_labels.py}, \texttt{reindex.py} & FastAPI log API on the EC2 instance & Python & 3,180\\
+\hline
+\texttt{ml/\allowbreak simulator} & \texttt{sim.py}, \texttt{build\_dataset.py}, \texttt{sim\_config.json}, \texttt{sim\_effects.json} & Python simulator, synthetic data & Python, JSON & 530\\
+\hline
+\texttt{ml/\allowbreak train}, \texttt{ml/\allowbreak personal} & \texttt{train/\allowbreak train.py}, \texttt{personal/\allowbreak gate.py}, \texttt{personal/\allowbreak fit\_calib.py} & LightGBM base, few-shot model, gate & Python & 1,190\\
+\hline
+\texttt{ml/\allowbreak experiments} & \texttt{v6/\allowbreak context6.py}, \texttt{v7/\allowbreak context7.py}, \texttt{v6/\allowbreak export\_ctx.py}, \texttt{ft\_transfer\_4tu\_v2.py} & In-context model: feature encoder and context model; experiments & Python (PyTorch) & 6,820\\
+\hline
+\texttt{ml}, \texttt{ml/\allowbreak verify}, \texttt{ml/\allowbreak realdata} & \texttt{release.py}, \texttt{runs.py}, \texttt{oman.py}, \texttt{trip.py}; \texttt{verify/\allowbreak model\_parity.py}; \texttt{realdata/\allowbreak build\_real.py} & Model release (publish, assign), run versions, checks against real data & Python & 4,010\\
+\hline
+\texttt{ml/\allowbreak tests} & \texttt{test\_*.py} & Tests of the training side & Python & 960\\
+\hline
+\texttt{protocol} & \texttt{messages.schema.json}, \texttt{feature\_order.json}, \texttt{ride\_schema.sql}, \texttt{constants.json}, \texttt{uuids.json}, \texttt{gen\_cpp.py} & Contract shared by all modules & JSON, SQL, Python & 570\\
+\hline
+\texttt{infra/\allowbreak aws} & \texttt{main.tf}, \texttt{variables.tf}, \texttt{outputs.tf}, \texttt{user\_data.sh}, \texttt{deploy\_api.sh} & AWS cloud hub: S3 bucket, EC2 instance & Terraform, sh & 540\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright Lines: tracked source lines, rounded to tens; generated model runs and data files are not counted.
+\end{table*}
+
+\begin{table*}[!t]
+\caption{\label{tab:modules}Modules of the System}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{58pt}|>{\raggedright\arraybackslash}p{146pt}|>{\raggedright\arraybackslash}p{95pt}|>{\raggedright\arraybackslash}p{70pt}|>{\raggedright\arraybackslash}p{115pt}|}
+\hline
+\textbf{Module} & \textbf{Purpose and function} & \textbf{Source} & \textbf{Main classes} & \textbf{Taken from outside, and why}\\
+\hline
+Feature engineering (P1, P2) & Reads the IMU at 100 Hz or replays a trip, removes the gyroscope bias and the mounting rotation, and turns the signal into the 52-slot feature vector every 10 s (FR-01, FR-02) & \texttt{qnx/\allowbreak p1\_acq.cpp}, \texttt{p2\_feat.cpp}; \texttt{common/\allowbreak imu.cpp}, \texttt{features.cpp}, \texttt{filters.hpp} & \texttt{Acquirer}, \texttt{FeatureExtractor}, \texttt{Biquad}, \texttt{Wf}, \texttt{Oman} & Own code. The frequency weighting follows ISO 2631-1 and one feature is the Oman model of Section II, both checked against the Python reference (\texttt{ml/\allowbreak wf.py}, \texttt{ml/\allowbreak oman.py})\\
+\hline
+Inference (P3) & Evaluates the released model for every registered phone and keeps the passenger histories of the in-context model (FR-03, FR-05) & \texttt{qnx/\allowbreak p3\_infer.cpp}; \texttt{common/\allowbreak inference.cpp}, \texttt{gbm3.cpp}, \texttt{ctx\_model.cpp}, \texttt{ctx\_history.cpp} & \texttt{Inference}, \texttt{Gbm3}, \texttt{CtxModel}, \texttt{History} & LightGBM 4.6.0 C API, built on the board, for the GBM kinds. The in-context model is trained in PyTorch but evaluated by own C++17 code, so the board needs no PyTorch runtime\\
+\hline
+Policy (P4) & Applies threshold, hold time, gate, and cooldown per device, updates device tolerances, and labels reactions (FR-04, FR-05) & \texttt{qnx/\allowbreak p4\_policy.cpp}; \texttt{common/\allowbreak policy.cpp}, \texttt{ctx\_label.cpp} & \texttt{Policy}, \texttt{PolicyConfig}, \texttt{Labeler} & Own code. Rules are read from \texttt{config/\allowbreak policy.json}, so they change without rebuilding\\
+\hline
+Device control (P5, P6) & Keeps the registry of devices, routes tier commands, turns devices off safely, and carries messages over the UART link to the bridge (FR-06, FR-07) & \texttt{qnx/\allowbreak p5\_devmgr.cpp}, \texttt{p6\_comm.cpp}; \texttt{common/\allowbreak devmgr.cpp}, \texttt{comm.cpp}, \texttt{json\_min.hpp} & \texttt{DevMgr}, \texttt{Comm}, \texttt{LineAssembler}, \texttt{Parser} & Own code, with a small JSON parser because the messages are short and fixed by \texttt{protocol/\allowbreak }\\
+\hline
+Local storage (P7) & Writes one SQLite file per ride without ever delaying the control path (FR-09) & \texttt{qnx/\allowbreak p7\_logger.cpp}; \texttt{common/\allowbreak ride\_log.cpp}, \texttt{sample\_ring.cpp}, \texttt{store.cpp} & \texttt{Logger}, \texttt{RideFile}, \texttt{Writer}, \texttt{Reader}, \texttt{Store} & SQLite (official amalgamation), so that a ride is one file the server can open directly; schema from \texttt{protocol/\allowbreak ride\_schema.sql}\\
+\hline
+Sync agent (P8) & Uploads closed rides through presigned URLs, polls the assignment, and installs checksum-verified releases between rides (FR-09, FR-10) & \texttt{bringup/\allowbreak sync.sh}, \texttt{deploy.sh} & Commands \texttt{once}, \texttt{upload}, \texttt{poll}, \texttt{install} & POSIX shell and \texttt{curl}, so the same script runs on QNX and on a PC\\
+\hline
+BLE bridge & GATT server for up to nine devices, encrypted links, and UART framing \texttt{<id>|<json>} (FR-07) & \texttt{firmware/\allowbreak bridge/\allowbreak  mermaid\_bridge/\allowbreak } & Arduino sketch & NimBLE stack on the ESP32-S3, because the QNX board support package does not support the onboard Bluetooth\\
+\hline
+User phone & Keeps the BLE link in a foreground service, draws the Tier 3 dots over other applications, and shows Home and Dashboard (FR-07) & \texttt{apps/\allowbreak android/\allowbreak .../\allowbreak passenger/\allowbreak } \texttt{link}, \texttt{service}, \texttt{overlay}, \texttt{ui} & \texttt{BleLink}, \texttt{RfSession}, \texttt{LinkService}, \texttt{CueOverlay}, \texttt{MotionDotsView} & Android BLE API, Jetpack Compose for screens, and a \texttt{WindowManager} overlay for the cues\\
+\hline
+User HUD & Vehicle display and HUD simulator: Tier 1 and 2 presentation, manual override, turn indicator (FR-04, FR-07) & \texttt{apps/\allowbreak hud-web/\allowbreak } \texttt{display.html}, \texttt{js/\allowbreak display.js}, \texttt{rflink.js}, \texttt{motiondots.js} & \texttt{MotionDots}; ES modules & Web Bluetooth in Chrome or Edge, so the PC needs no driver\\
+\hline
+Log API (EC2) & Issues presigned upload URLs, verifies and indexes ride files, quarantines invalid ones, and serves reaction labels (FR-09, FR-11) & \texttt{server/\allowbreak app.py}, \texttt{storage.py}, \texttt{ridefile.py}, \texttt{parquet\_db.py} & \texttt{S3Storage}, \texttt{FileStorage}, \texttt{RideFile}, \texttt{ParquetDB} & FastAPI for the API, boto3 for S3, DuckDB and PyArrow to read the Parquet index in place\\
+\hline
+Few-shot model and gate & Trains the LightGBM base and, per vehicle, five candidates; the gate keeps a candidate only if it passes on the vehicle's latest rides (FR-05, FR-11) & \texttt{ml/\allowbreak train/\allowbreak train.py}, \texttt{ml/\allowbreak personal/\allowbreak gate.py} & Functions \texttt{train\_base}, \texttt{boost}, \texttt{refit}, \texttt{gate} & LightGBM 4.6.0 (Python), the same library as on the board\\
+\hline
+In-context model & Feature encoder (FT-Transformer or MLP) and context model (attention or GRU); export to a flat file for the C++ evaluator (FR-05, FR-11) & \texttt{ml/\allowbreak experiments/\allowbreak v6/\allowbreak  context6.py}, \texttt{v7/\allowbreak context7.py}, \texttt{v6/\allowbreak export\_ctx.py} & \texttt{Ctx}, \texttt{TokIndex}, \texttt{FT} & PyTorch for training; the FT-Transformer follows [14]\\
+\hline
+Release and simulator & Builds, publishes, and assigns releases (FR-10); generates synthetic rides for the base (FR-03) & \texttt{ml/\allowbreak release.py}, \texttt{runs.py}; \texttt{ml/\allowbreak simulator/\allowbreak sim.py} & Commands \texttt{build}, \texttt{publish}, \texttt{assign} & boto3 for S3; simulator parameters in \texttt{sim\_config.json}\\
+\hline
+Cloud hub & S3 bucket, EC2 instance, roles and policies, created and removed with one command & \texttt{infra/\allowbreak aws/\allowbreak *.tf} & -- & Terraform, so the environment can be removed when unused and created again\\
+\hline
+\end{tabular}
+\end{table*}
+
+\subsection{Design Decisions}
+
+Table~\ref{tab:t17} lists the main alternatives that were considered and the reason for each choice. The comparison of the two personalization methods and of the context models is supported by the results in Section VI.
+
+\section{Implementation}
+
+This section reports what has been built, how it was tested, the results obtained so far, and the use cases the implementation supports. Every statement refers to the public repository at the commit named below; where a part has been verified only on a development PC, this is stated. The training side is implemented in its smallest form: one EC2 instance on which a single training process runs at a time. That process trains the common model; the per-vehicle gate runs of the few-shot axis are executed by the same process, one vehicle after another, and there is no training cluster, job queue, or GPU node; the batch is still started by hand (Table~\ref{tab:t19}).
+
+\begin{table*}[!t]
+\caption{\label{tab:t17}Design Decisions}
+\centering
+\includegraphics{report_figs/tab17.pdf}
+\end{table*}
+
+\subsection{Source Code}
+
+The source code is kept in one Git repository, \url{https://github.com/sunheeday/MerMaid}. The state described here is branch \texttt{feat/cloud-b} at commit \texttt{1b76b74} (3 December 2026), which is 17 commits ahead of \texttt{main} and is to be merged after review. Table~\ref{tab:t18} in Section V lists its directories and files, and Table~\ref{tab:modules} describes the modules. The folder \texttt{protocol/} is the single contract shared by all of them: the message schema, the BLE identifiers, the feature list, and the ride-file schema are defined there once, and a generator turns them into a C++ header for the controller.
+
+\begin{table*}[!t]
+\caption{\label{tab:t19}Implementation Status (commit \texttt{1b76b74})}
+\centering
+\includegraphics{report_figs/tab19.pdf}
+\end{table*}
+
+\subsection{Implementation Status}
+
+Table~\ref{tab:t19} gives the state of each part of Fig.~\ref{fig:arch} with the strongest verification it has received.
+
+\begin{table}[!t]
+\caption{\label{tab:t20}Automated Tests}
+\label{tab:tests}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{43.1pt}|>{\raggedright\arraybackslash}p{113.3pt}|>{\raggedright\arraybackslash}p{58.2pt}|}
+\hline
+\textbf{Suite} & \textbf{Covers} & \textbf{Result}\\
+\hline
+Controller unit (12 programs) & Features, policy, labeler and in-context model, IMU conversion, sample ring, ride log, message rules, device manager, stores & 12 of 12 pass\\
+\hline
+Controller process simulations (7) & P1--P7 started together with a scripted phone: RF flow, full pipeline, live path with a fake IMU, logging with the logger stopped or killed, GPS speed, in-context model with history (\texttt{ctx\_sim}) & 5 of 6 pass$^{*}$; \texttt{ctx\_sim} needs a model run$^{\ddagger}$\\
+\hline
+Server (76 tests) & Upload answers (new, exists, conflict, invalid), presigned URLs, quarantine, Parquet index, reaction labels, sync agent over real HTTP & 74 pass, 2 skipped$^{\dagger}$\\
+\hline
+ML (58 tests) & Oman model and filter against references, C++ and Python features, training, policy replay against C++, calibration, gate rules and C++ parity, release rules & 54 pass, 4 skipped$^{\dagger}$\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright $^{*}$One timing-sensitive simulation (\texttt{log\_rf\_sim}), written on macOS, failed in the Linux container and is to be re-run on macOS. $^{\dagger}$Skipped tests need a model run or a tool that is not in a clean clone; with a committed model run substituted, the skipped polling and release tests pass. $^{\ddagger}$\texttt{ctx\_sim} is built only when a context-model run is given (\texttt{MM\_CTX\_MODEL}), which a clean clone does not contain.
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t21}The Two Personalization Axes against the Base (ROC-AUC)}
+\centering
+\includegraphics{report_figs/tab21.pdf}
+\end{table}
+
+\subsection{Testing}
+
+Testing is organised in levels, from single functions to the whole loop (Table~\ref{tab:t20}). The controller code that does not depend on QNX is built natively and unit-tested; a small library reproduces QNX message passing on the PC, so the real processes can be started together and driven by a scripted phone. The numbers in the table were obtained for this report from a clean clone on Linux.
+
+\emph{Isolation of logging.} The process simulations run a ride three times: with the logger, with the logger killed in the middle of the ride, and with its writer suspended for ten seconds. In all three, P1 loses no sample and P4 misses no cycle, and with the writer suspended every sample still reaches the file, because the ring holds 30 seconds.
+
+\emph{Model on the board.} For the in-context model, the check on the Raspberry Pi compares the C++ output with PyTorch for 0, 5, and 128 tokens. For the deployed combination (MLP and GRU) the largest difference was $1.8\times10^{-7}$, and three replayed 12-minute rides ran through P1--P4 with no lost sample or cycle and a largest inference time of 10 ms in a cycle.
+
+\emph{End-to-end run on AWS.} On 3 December 2026 the environment was created with Terraform in the Sydney region. A gated model was published and assigned; the sync agent, started from a PC folder with the layout of a vehicle, uploaded one synthetic ride through a presigned URL, the instance verified and indexed it, and the agent downloaded the assigned release, verified its checksums, and switched to it. Three abuse cases were tried: different content of the same size on a signed URL was refused by S3, a second upload under the same key was refused, and a file whose metadata did not match its ride ID went to quarantine. All resources were then destroyed. In that run the release prefix was reached through an HTTPS front end; reading the same paths from the bucket has been tested only against a local static server.
+
+\begin{table}[!t]
+\caption{\label{tab:t22}In-Context Model: Encoder and Context Model Combinations}
+\centering
+\includegraphics{report_figs/tab22.pdf}
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t23}Stability of Few-Shot Updates (TU Delft, MISC $\geq$4, 50 Splits $\times$ 4 Updates)}
+\centering
+\includegraphics{report_figs/tab23.pdf}
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:t24}Earlier Risk Model, Person-Level 5-Fold (Synthetic MISC Labels)}
+\centering
+\includegraphics{report_figs/tab24.pdf}
+\end{table}
+
+\subsection{Results}
+
+All results on reactions come from synthetic data. The bases are trained on the synthetic reaction world, as designed, but the ``vehicle logs'' that personalize them are simulated as well, because real reaction logs do not yet exist in number. The results therefore show that each mechanism works and how the designs compare; they do not give real-world accuracy. The only evidence from real passengers is at the end of this subsection.
+
+\subsubsection{Base models}
+Without personalization the two bases behave alike. On vehicles and passengers that were not used to build them, the GBM base reaches ROC-AUC 0.59 to 0.67 per device (first row of Table~\ref{tab:t21}), and the in-context base with an empty history reaches a mean of 0.65 to 0.67 (column ``No hist.'' of Table~\ref{tab:t22}). The features describe the motion and the situation, but whether a given passenger reaches for a device also depends on that passenger's habits, which no feature carries. This gap is what the two axes are for.
+
+\subsubsection{The two axes against the base}
+Table~\ref{tab:t21} compares the axes on an earlier synthetic fleet (20 vehicles with fixed families; the first 20 rides of a vehicle for personalization and the next 10 for scoring). Retraining the GBM base on each vehicle's own 20 rides (axis A) lifts it to 0.84--0.86, and the in-context model (axis B) reaches 0.87--0.90 without any training per vehicle. Axis B also starts earlier: it reaches a mean of about 0.82 after one to three earlier rides of a passenger, whereas axis A needs its 20 rides and a batch.
+
+\subsubsection{Axis B: encoder and context model}
+Table~\ref{tab:t22} compares four combinations of encoder and context model on the same synthetic fleet, scored on later trips of vehicles and passengers held out from training. All four reach a mean ROC-AUC between 0.87 and 0.88, and the differences are of the same size as the difference between two seeds of one combination. The gain over the empty history, about 0.22, comes from the passenger's own record: for the MLP and GRU model, giving the history of another passenger lowers the mean to 0.555, below the value without history, and removing the reaction bit from the tokens lowers it to 0.644. The model uses whose history it is and what the passenger did, not merely that a history exists. On the Raspberry Pi, one cycle costs 43~$\mu$s with the GRU and about 9 to 10 ms with encoder attention, which has to be recomputed over all tokens every cycle; all are far inside the 10-second period, but the GRU leaves the most margin and is the default release.
+
+The FT-Transformer encoder was also evaluated on its own. Pre-trained without labels on 288,320 simulator rows (10,000 steps, feature reconstruction) and fine-tuned on the TU Delft participants with person-level 5-fold cross-validation, it reached PR-AUC 0.789 (ROC-AUC 0.72) at MISC~$\geq$3 with all training persons, against 0.828 (0.74) for the GBM base built from synthetic rides and 0.798 (0.71) for the Oman rule. With the speed group removed at test time it kept 0.779, so it degrades gracefully when signals are missing, but it does not beat the GBM on this small real dataset. Together with its cost on the controller (10.3 ms per cycle against 43~$\mu$s for MLP and GRU), this is why the few-shot axis uses LightGBM and the default release of the in-context axis uses the MLP encoder.
+
+\subsubsection{Axis A: why the few-shot update needs a gate}
+An update from few rides can be worse than the model it replaces. This was measured on real persons, with the risk form of the model because the data contain no reactions: the 17 TU Delft participants were split 50 times into 5 test persons, 4 validation persons, and 8 persons whose data arrive in four updates (Table~\ref{tab:t23}). Always continuing the model made it worse than the step before in 92 of 200 updates, and always retraining from the base in 99; choosing among the five candidates on the validation persons reduced this to 61 and the largest single drop from 0.100--0.141 to 0.075, without lowering the final accuracy. The gate reduces regressions but does not remove them, which is why the vehicle also keeps the previous release. In two successive gate runs on one synthetic vehicle, the continued model was adopted both times (first with a gain of 0.11 on the fan device, then with a mean gain of 0.038 and a bootstrap win rate of 0.87), while leaf refitting and retraining from the base did not reach the 0.8 win rate and were rejected.
+
+\subsubsection{Earlier stage: the risk model and real passengers}
+The risk form of the model (FR-03) is the part that can be checked against people. On the TU Delft data (17 persons, MISC~$\geq$4), the model trained only on synthetic rides reached ROC-AUC 0.70 without seeing any real label (0.71 to 0.72 when it was then continued on real labels), against 0.67 for the Oman rule and 0.63 to 0.66 for a model trained on the real data alone. A base built from synthetic data therefore carries over to real passengers at least for the link from motion to sickness, which supports using synthetic data for the base. Table~\ref{tab:t24} gives its person-level 5-fold results on synthetic rides (run v022: 120 persons, 1,920 rides, 288,320 rows). It is better than the Oman score alone at every level; with only the IMU and the clock in the test data, PR-AUC at $k\geq3$ is 0.840, against 0.852 with all groups and 0.841 for a model trained on the IMU and clock alone, so training with group dropout costs almost nothing when signals are missing.
+
+\begin{table*}[!t]
+\caption{\label{tab:t25}Use Cases}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{17pt}|>{\raggedright\arraybackslash}p{56pt}|>{\raggedright\arraybackslash}p{40pt}|>{\raggedright\arraybackslash}p{225pt}|>{\raggedright\arraybackslash}p{80pt}|>{\raggedright\arraybackslash}p{53pt}|}
+\hline
+\textbf{ID} & \textbf{Use case} & \textbf{Require\-ments} & \textbf{Steps} & \textbf{Exercised by} & \textbf{Screenshot}\\
+\hline
+UC-1 & First ride of a new passenger & FR-05, FR-07, FR-03 & (1) The passenger installs the application and grants the permissions. (2) The passenger answers the MSSQ questionnaire. (3) The phone pairs with the bridge and sends \texttt{HELLO} and its profile. (4) The controller predicts for this phone with the profile and, for the in-context model, with an empty history. (5) Home shows that the phone is connected and the state of each tier. & Bridge check tool with a phone; \texttt{rf\_sim} & Fig.~\ref{fig:app}(a), (b)\\
+\hline
+UC-2 & Automatic escalation & FR-02, FR-03, FR-04, FR-06 & (1) Motion accumulates during the ride. (2) The airflow output stays above its threshold for 10 s and the airflow icon turns on. (3) After 1 min above its threshold and with the display on, the ambient glow follows. (4) After 2 min, with the screen on and attention set, the visual cues appear on the phone over the current application. & \texttt{pipeline\_rf\_sim}; demonstration & Fig.~\ref{fig:hud}(b); Fig.~\ref{fig:app}(d), (e)\\
+\hline
+UC-3 & Manual override & FR-04, FR-05, FR-09 & (1) The passenger turns a device off with its switch within 30 s of activation. (2) The device goes off and a 5-minute cooldown starts. (3) Its tolerance rises and the event is logged as a negative reaction. (4) Turning a device on by hand is logged as a positive reaction and appears as ``By me'' in the history. & \texttt{test\_policy}, \texttt{log\_rf\_sim} & Fig.~\ref{fig:hud}; Fig.~\ref{fig:app}(b), (c)\\
+\hline
+UC-4 & Two passengers & FR-03, FR-04, FR-07 & (1) A second phone registers during the ride. (2) Each phone receives its own prediction and its own cue decision. (3) Shared devices follow the larger of the two outputs. & \texttt{gps\_risk\_sim}, \texttt{test\_devmgr} & --\\
+\hline
+UC-5 & Loss of the link or of the policy process & FR-06, FR-07 & (1) A phone that is silent for 5 s is dropped and its cues are cleared. (2) If P4 sends nothing for 30 s, P5 turns every device off. (3) After reconnection the device receives the current state. & \texttt{log\_rf\_sim}, \texttt{test\_devmgr} & --\\
+\hline
+UC-6 & End of ride and log upload & FR-09 & (1) P7 closes the ride file. (2) The sync agent obtains a presigned URL and sends the file to S3. (3) The server verifies the file and the agent marks it as uploaded. (4) A rejected file is marked and not sent again. & \texttt{test\_sync\_agent}, \texttt{test\_uploads}; AWS run & --\\
+\hline
+UC-7 & New model reaches the vehicle & FR-10 & (1) The batch produces a run, which is published and assigned. (2) The agent downloads and verifies it. (3) If a ride is open, the switch waits. (4) The next start uses the new release; a second assignment rolls back. & \texttt{test\_release}, \texttt{test\_sync\_agent}; AWS run & --\\
+\hline
+UC-8 & Returning passenger (in-context) & FR-05 & (1) At the end of a ride, tokens of the passenger's reactions are appended to the history file. (2) At the next ride the context is prepared once. (3) The predictions reflect the passenger's earlier reactions. & \texttt{ctx\_sim\_test}; replay on the Raspberry Pi & --\\
+\hline
+UC-9 & Per-vehicle update and gate (few-shot) & FR-05, FR-11 & (1) The batch builds five candidates from the vehicle's new rides. (2) It validates them on the vehicle's most recent rides. (3) A candidate that fails the rule is not released and the vehicle keeps its model. & \texttt{test\_gate}; runs on a synthetic vehicle & --\\
+\hline
+UC-10 & Turn ahead in the demonstration & FR-01, FR-04, FR-07 & (1) The presenter touches the right touch sensor before a curve. (2) \texttt{turn\_sig} sends the turn to P6, which forwards \texttt{TURN} to the display. (3) The display shows ``Right turn ahead''. (4) With Tier 2 on, the glow and the edge dots move to the right before the vehicle turns. & \texttt{test\_turn} (branch \texttt{feat/\allowbreak hud-web-live}); demonstration & Fig.~\ref{fig:hw}; Fig.~\ref{fig:hud}(b)\\
+\hline
+\end{tabular}
+\end{table*}
+
+\subsection{Use Cases}
+
+Table~\ref{tab:t25} lists the use cases the implementation supports. For each, it gives the requirements it satisfies, the steps by which a passenger or the system uses the function, the test or run that exercises it, and the screenshot that shows it. The use cases that a passenger sees are shown in the screenshots of Section IV. Fig.~\ref{fig:app}(a) and (b) show the first connection of UC-1. Fig.~\ref{fig:hud}(b) and Fig.~\ref{fig:app}(d) and (e) show the three tiers of UC-2 on the vehicle display and on two phones. The switches in Fig.~\ref{fig:hud} and Fig.~\ref{fig:app}(b) are the manual override of UC-3, and the history in Fig.~\ref{fig:app}(c) lists the resulting reactions as ``By me''. Fig.~\ref{fig:hw} and Fig.~\ref{fig:hud}(b) show the turn input of UC-10. UC-4 to UC-9 run between the controller, the hub, and the training side and have no screen of their own; they are checked by the tests and runs named in the table.
+
+\subsection{Limitations and Remaining Work}
+
+\begin{itemize}
+
+\item \textbf{Data.} By design, synthetic data build only the base. In this evaluation, however, the logs that personalize the base were simulated too, with passengers whose habits were written by the team, because real reaction logs in a number sufficient to retrain or to score a model do not exist yet. The comparison of the two axes has to be repeated with real logs. Later, the ride logs that have accumulated are also to be augmented, that is, further training rides are to be derived from the logged rides themselves, and added to the training data, so that the first real logs count for more than their number; this is not implemented.
+
+\item \textbf{Board.} The sync agent and the \texttt{gbm3} evaluator have not been run on the Raspberry Pi. The agent needs \texttt{curl}, a checksum tool, and a set clock on the board; the network link of the vehicle (a mobile router or a phone hotspot) has not been chosen.
+
+\item \textbf{Cloud.} The AWS environment has been run once and removed. The batch is started by hand, all vehicles share one API key, and reading releases from the bucket without credentials requires a bucket policy limited to the release prefix, which has not been exercised on AWS.
+
+\item \textbf{Integration.} The branch described here is not yet merged into \texttt{main}, and one process simulation has to be confirmed on macOS.
+
+\item \textbf{Histories across model updates.} When the common in-context model is replaced, the stored histories have to be rebuilt for the new encoder (FR-11); this is designed but not implemented.
+
+\item \textbf{Compute.} The attention variants of the in-context model were trained on a rented GPU. The single instance has no GPU (2 vCPUs, 2 GB of memory), so in the current configuration the batch can retrain only models that train on a CPU: the GBMs and, as expected but not yet timed on the instance, the GRU model. Using an attention model in the batch requires a GPU, for example an instance that is started only for the batch.
+
+\item \textbf{Effect.} As stated in Section I, the system validates prediction and triggers; whether the interventions reduce symptoms has not been measured.
+
+\end{itemize}
+
+\subsection{Future Extensions}
+
+The EV-specific extensions and the multimodal model are described in Section II. A further extension follows from the data that this system collects. Every ride log records when the motion was provocative and when passengers reacted. Aggregated over many vehicles and joined with position, these records give a map of the road segments, and of the ways of driving them, on which passengers tend to become sick. Two uses are planned.
+
+\begin{itemize}
+
+\item \textbf{Navigation service.} A routing service that takes this map as a cost and offers, next to the fastest route, a route with less predicted motion sickness, for example one that avoids a winding or stop-and-go segment at a small cost in time.
+
+\item \textbf{Vehicles and software that use it.} A vehicle or driving software designed around the same data: a driver-assistance or automated-driving function that lowers speed and acceleration before a segment marked as provocative, and a controller that starts the interventions of this project ahead of such a segment instead of after motion has accumulated.
+
+\end{itemize}
+
+Ride logs deliberately contain no position today (NFR-03). This extension therefore requires position to be logged with explicit consent and to be aggregated over many vehicles, so that no single passenger's trips can be reconstructed. It also needs many more rides per road segment than a prototype fleet provides.
+
+\section{Discussion}
+
+The hardest part of the project was not one algorithm but the joints between parts that four people built on four platforms. The controller runs on QNX, the bridge on an ESP32-S3, the passenger application on Android, the display in a browser, and the training side in Python on AWS. We wrote every shared definition (messages, BLE identifiers, feature order, ride-file schema) once in \texttt{protocol/} at the start and generated the C++ header from it, and this was the decision that paid off most. Even so, every change of the feature list, which shrank from 77 to 52 slots over five versions, had to be carried through the controller, the simulator, and every model, and only the version number that each model file records kept an old model from being paired with a new feature order.
+
+The platform also forced changes that we had not planned. The QNX board support package does not support the onboard Bluetooth of the Raspberry Pi, so a separate BLE bridge had to be added; the QNX \texttt{strtod} function parsed some decimal values differently from the development PCs, so replay files had to become binary; and the controller ended up being built on the board itself rather than only with the cross-compiler of the QNX software development platform. Each of these was found only by running on the real board, which taught us to test on the target early rather than at the end.
+
+The second difficulty was data. No public dataset records when passengers would have turned an intervention on, so the base model had to be built from a simulator, and the requirements were rewritten several times as the prediction target moved from a sickness score to the passenger's own reaction. Changing the requirements was uncomfortable but correct, and the course's advice not to hesitate to change earlier sections helped.
+
+Non-technical difficulties were mostly about time and cost. Work was split by platform, so integration waited until every part was ready, and the branch described here is still under review. We kept cloud and GPU costs low by creating the AWS environment with Terraform only when needed and removing it afterwards. What we would improve is to integrate and merge more often, and to collect real reaction logs from real rides as early as possible.
+
+\begin{thebibliography}{00}
+\bibitem{apple} Apple Inc., ``Apple announces new accessibility features, including Eye Tracking, Music Haptics, and Vocal Shortcuts,'' Apple Newsroom, May 2024.
+\bibitem{oman} C. M. Oman, ``Motion sickness: a synthesis and evaluation of the sensory conflict theory,'' Canadian Journal of Physiology and Pharmacology, vol. 68, no. 2, pp. 294--303, 1990.
+\bibitem{irmak} T. Irmak, V. Kotian, R. Happee, K. N. de Winkel, and D. M. Pool, ``Amplitude and temporal dynamics of motion sickness,'' Frontiers in Systems Neuroscience, vol. 16, 2022. Art. no. 866503, doi: 10.3389/fnsys.2022.866503.
+\bibitem{iso2631} Mechanical vibration and shock --- Evaluation of human exposure to whole-body vibration --- Part 1: General requirements, ISO 2631-1:1997, International Organization for Standardization, 1997.
+\bibitem{kotian} V. Kotian, T. Irmak, D. Pool, and R. Happee, ``The role of vision in sensory integration models for predicting motion perception and sickness,'' Experimental Brain Research, vol. 242, no. 3, pp. 685--725, 2024, doi: 10.1007/s00221-023-06747-x.
+\bibitem{lightgbm} G. Ke et al., ``LightGBM: A highly efficient gradient boosting decision tree,'' in Advances in Neural Information Processing Systems 30 (NeurIPS 2017), 2017.
+\bibitem{tudelft} V. Kotian, T. Irmak, R. Happee, K. N. de Winkel, and D. Pool, ``Amplitude and temporal dynamics of motion sickness dataset,'' 4TU.ResearchData, 2022, doi: 10.4121/18133973.v1.
+\bibitem{qnxsdp} BlackBerry QNX, ``QNX Software Development Platform 8.0 General Availability (GA) release notes,'' QNX Developer Documentation. [Online]. Available: \url{https://www.qnx.com/developers/docs/relnotes8.0/}
+\bibitem{qnxeverywhere} BlackBerry QNX, ``QNX Everywhere: Introduction,'' QNX Developer Documentation. [Online]. Available: \url{https://www.qnx.com/developers/docs/qnxeverywhere/}
+\bibitem{qnxbsp} BlackBerry QNX, ``QNX SDP 8.0 BSP for Raspberry Pi BCM2711 RPI4: Release notes,'' QNX Developer Documentation. [Online]. Available: \url{https://www.qnx.com/developers/docs/BSP8.0/}
+\bibitem{espmulti} Espressif Systems, ``Multi-connection guide,'' ESP-IDF Programming Guide (ESP32-S3). [Online]. Available: \url{https://docs.espressif.com/projects/esp-idf/}
+\bibitem{androidoverlay} Android Developers, ``Manifest.permission: SYSTEM\_ALERT\_WINDOW.'' [Online]. Available: \url{https://developer.android.com/reference/android/Manifest.permission}
+\bibitem{androidble} Android Developers, ``Bluetooth permissions.'' [Online]. Available: \url{https://developer.android.com/develop/connectivity/bluetooth/bt-permissions}
+\bibitem{fttransformer} Y. Gorishniy, I. Rubachev, V. Khrulkov, and A. Babenko, ``Revisiting deep learning models for tabular data,'' in Advances in Neural Information Processing Systems 34 (NeurIPS 2021), 2021.
+\bibitem{gru} K. Cho et al., ``Learning phrase representations using RNN encoder--decoder for statistical machine translation,'' in Proc. Conf. Empirical Methods in Natural Language Processing (EMNLP), 2014, pp. 1724--1734.
+\bibitem{transformer} A. Vaswani et al., ``Attention is all you need,'' in Advances in Neural Information Processing Systems 30 (NeurIPS 2017), 2017.
+\bibitem{pytorch} A. Paszke et al., ``PyTorch: An imperative style, high-performance deep learning library,'' in Advances in Neural Information Processing Systems 32 (NeurIPS 2019), 2019.
+\bibitem{s3pricing} Amazon Web Services, ``Amazon S3 pricing.'' [Online]. Available: \url{https://aws.amazon.com/s3/pricing/}
+\bibitem{s3perf} Amazon Web Services, ``Best practices design patterns: optimizing Amazon S3 performance,'' Amazon S3 User Guide. [Online]. Available: \url{https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html}
+\end{thebibliography}
+
+\end{document}
