@@ -2,7 +2,7 @@
 
     python3 docs/architecture/make_system_figure.py            # system_figure.html을 다시 씀
 
-스타일: 회색 묶음 판(APP / Vehicle / AWS Cloud Hub / Training) + 점선 External · Offline, 흰 상자, 얇은 선, 화살표 위 짧은 글. 가로가 짧은 배치.
+스타일: 회색 묶음 판(APP / Vehicle / AWS Cloud Hub, EC2 한 대에 FastAPI와 주 1회 학습 배치) + 점선 External · Offline, 흰 상자, 얇은 선, 화살표 위 짧은 글. 가로가 짧은 배치.
 로고: docs/architecture/figure_logos/*.svg 를 data URI로 HTML 안에 넣는다 (파일 하나로 끝나고 Figma 가져오기에서 안 빠진다).
   출처: devicon (Kotlin, Jetpack Compose, SQLite, PyTorch, FastAPI, Python, Raspberry Pi), simple-icons (Claude),
         aws-icons (S3, CloudFront, EC2: AWS Architecture Icons), microsoft/LightGBM docs/logo, Wikimedia Commons (QNX)
@@ -90,8 +90,8 @@ GREY = "#F1F2F4"
 div("panel", 16, 16, 264, 168)            # APP / HUD
 div("panel", 296, 16, 220, H - 32)        # Vehicle (세로) ┐ 두 판을 겹쳐 ㄱ자 모양
 div("panel", 16, 200, 500, H - 216)       # Vehicle (아래) ┘
-div("panel", 600, 16, 180, H - 32)        # AWS Cloud Hub
-div("panel", 880, 16, 488, 300)           # Training · Batch
+div("panel", 600, 16, 180, H - 32)        # AWS Cloud Hub (세로: S3, API 서버) ┐ 두 판을 겹쳐 ㄱ자 모양
+div("panel", 600, 16, 768, 300)           # AWS Cloud Hub (위: 학습 배치)    ┘
 div("panel ext", 880, 404, 488, H - 420)  # External · Offline
 
 # ================================================================ CLIENT
@@ -137,13 +137,6 @@ label(616, 28, "AWS Cloud Hub", "ptitle", "left", 160)
 div("card", 612, 60, 156, H - 92)
 img("s3", 662, 372, 56)
 label(724, 392, "S3", "ntitle", "left", 40)
-div("inner", 622, 500, 136, 150)
-img("ec2", 632, 510, 22)
-label(660, 512, "EC2 instance", "group", "left", 100)
-img("fastapi", 666, 556, 48)
-label(690, 610, "FastAPI", "ntitle", "center", 100)
-arrow([(690, 428), (690, 556)], both=True)          # S3 ↔ FastAPI
-label(698, 462, "AWS SDK", "lbl p", "left", 70)
 
 # 차 ↔ S3
 arrow([(662, 386), (440, 386)])                      # S3 → Inference
@@ -153,31 +146,42 @@ arrow([(414, 595), (580, 595), (580, 416), (662, 416)])   # SQLite → S3
 label(572, 478, "Log upload", "lbl b", "right", 100)
 label(572, 496, "REST · HTTPS", "lbl p", "right", 120)
 
-# S3 ↔ 학습
-arrow([(680, 372), (680, 214), (896, 214)])
-label(830, 192, "ride logs", "lbl", "center", 100)
-arrow([(896, 250), (700, 250), (700, 372)])
-label(830, 256, "model releases", "lbl", "center", 110)
-label(830, 224, "AWS SDK", "lbl p", "center", 90)
+# EC2 한 대: FastAPI + 주 1회 학습 배치
+div("inner", 800, 40, 552, 266)
+img("ec2", 812, 50, 22)
+label(840, 52, "EC2 instance", "group", "left", 120)
+div("card", 814, 124, 108, 104)
+img("fastapi", 844, 136, 48)
+label(868, 196, "FastAPI", "ntitle", "center", 100)
+arrow([(922, 176), (940, 176)])                      # FastAPI(색인) → 학습
 
-# ================================================================ 학습
-label(896, 28, "Training · Batch", "ptitle", "left", 200, PURPLE)
-div("card purple", 896, 60, 456, 240)
-label(912, 74, "In-context model", "group", "left", 200)
-img("pytorch_wm", 1030, 70, 20)
-div("box2", 912, 98, 208, 60, "<div style='text-align:center'><b>Feature encoder</b><i>FT-Transformer/MLP</i></div>")
-arrow([(1120, 128), (1152, 128)])
-div("box2", 1152, 98, 184, 60, "<div style='text-align:center'><b>Context model</b><i>Attention / GRU</i></div>")
-label(912, 178, "Few-shot model", "group", "left", 200)
-div("box2", 912, 202, 208, 80, f'<img src="{logo_uri("lgbm")}" alt="lightgbm" style="width:150px">')
-arrow([(1120, 242), (1152, 242)])
-node(1152, 218, 184, 48, "Gate", "box sm")
+# S3 ↔ EC2
+arrow([(680, 372), (680, 176), (814, 176)], both=True)
+label(747, 156, "ride logs", "lbl", "center", 100)
+label(747, 182, "AWS SDK", "lbl p", "center", 80)
+arrow([(940, 270), (700, 270), (700, 372)])
+label(870, 248, "model releases", "lbl", "center", 120)
+label(870, 276, "AWS SDK", "lbl p", "center", 80)
+
+# ================================================================ 학습 (같은 EC2)
+div("card purple", 940, 52, 404, 246)
+label(954, 62, "Training · weekly batch", "ptitle", "left", 220, PURPLE)
+label(954, 88, "In-context model", "group", "left", 130)
+img("pytorch_wm", 1072, 84, 18)
+div("box2", 954, 108, 170, 56, "<div style='text-align:center'><b>Feature encoder</b><i>FT-Transformer/MLP</i></div>")
+arrow([(1124, 136), (1150, 136)])
+div("box2", 1150, 108, 180, 56, "<div style='text-align:center'><b>Context model</b><i>Attention / GRU</i></div>")
+label(954, 174, "Few-shot model", "group", "left", 200)
+div("box2", 954, 194, 170, 76, f'<img src="{logo_uri("lgbm")}" alt="lightgbm" style="width:130px">')
+arrow([(1124, 232), (1150, 232)])
+node(1150, 208, 180, 48, "Gate", "box sm")
 
 # ================================================================ 외부 · 오프라인 (합성 데이터)
 label(896, 416, "External · Offline", "ptitle", "left", 200, GREEN)
 div("card row", 896, 452, 456, 48, "<span>Synthetic rides</span>")
-arrow([(1124, 452), (1124, 300)])                    # 합성 주행 → 학습
-label(1134, 366, "NPZ files", "lbl p", "left", 100)
+arrow([(1124, 452), (1124, 298)])                    # 합성 주행 → 학습 (AWS 안으로)
+label(1134, 356, "NPZ files", "lbl", "left", 100)
+label(1134, 372, "upload to AWS", "lbl p", "left", 120)
 div("card row", 896, 530, 456, 48, "<span>Python simulator</span>")
 img("python", 1310, 538, 32)
 arrow([(1124, 530), (1124, 500)])
