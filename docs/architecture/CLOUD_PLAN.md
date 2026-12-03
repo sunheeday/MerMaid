@@ -446,3 +446,44 @@ AWS 가격을 이 문서에서 다시 확인하지 않았다. **자릿수 감만
 - 모델 자체: V1 LightGBM 재학습 설정, V3 문맥 모델 구조와 학습 코드, V2 모델. 이 계획은 서버가 결과를 받고 내려보내는 쪽만 다룬다.
 - 차 안쪽의 남은 일: 실제 ESP32·폰·HUD 연결 시험 (SPEC.md §1 S10·S11), IMU 장착 보정 (T-04).
 - CLOUD.md, 최종 보고서 III-I, SPEC.md, ARCHITECTURE.html을 최종 그림에 맞게 고치는 일. 구현이 끝난 조각부터 따로 고친다.
+
+## 11. 다음 구현 (2026-12-03): 모델 배포·폴링, 로그 업로드 자동화, 게이트
+
+시스템 그림(`system_figure.html`)의 남은 화살표를 끝에서 끝까지 잇는다. 차 ↔ S3는 "Log upload"와 "Model polling", EC2 안은 Few-shot model → Gate다. Claude API(B6)는 하지 않는다.
+
+| # | 조각 | 하는 일 | 파일 | 확인 |
+|---|---|---|---|---|
+| 1 | 모델 release 올리기 (B5) | `ml/release.py publish vNNN`: release 폴더를 S3 `releases/<id>/`에 올린다. 같은 id에 다른 내용이면 거부한다. `assign <id> --device pi01\|default`는 `releases/assign/<device>.json`에 쓰고(`Cache-Control: max-age=60`), 이전 배정은 `previous`로 남긴다 | `ml/release.py` | 폴더 대상(`--to DIR`)으로 시험, AWS에서 한 번 |
+| 2 | Model polling (차) | CloudFront `/releases/assign/<device>.json`을 읽고, 없으면 `default.json`. id가 차에 없으면 `FILES`와 파일을 `releases/<id>.part/`로 받아 `deploy.sh install`을 돈다. 해시 확인과 "주행 중이면 CURRENT를 안 바꿈"은 그대로다 | `controller/bringup/sync.sh` | 로컬 HTTP 폴더, CloudFront |
+| 3 | Log upload: 차 → S3 (B2) | `POST /api/uploads {ride_id, sha256, size}`를 보내면 서명 PUT URL이 온다(S3는 `x-amz-checksum-sha256`과 `If-None-Match: *`). 차가 PUT한 뒤 `POST /api/uploads/{ride_id}/complete`를 보내면 서버가 S3에서 읽어 검증하고 색인한다. 실패한 파일은 `quarantine/`으로 간다. 폴더 저장소에서는 서버가 자기 URL을 준다 | `server/app.py`, `server/storage.py` | `server/tests`, AWS에서 한 번 |
+| 4 | P8 자동화 | `sync.sh once\|loop`. 한 바퀴는 시각 확인 → 닫힌 주행 업로드(성공해야 `.uploaded`) → model polling → `deploy/sync.log`다. `start.sh`가 주행이 끝나면 `once`를 뒤에서 돌리고, `loop`는 15분마다 돈다. 셸 + `curl`이다(D-8, 보드에 `curl`이 있는지 확인 필요) | `sync.sh`, `start.sh` | Mac sh로 시험, 보드에서는 아직 |
+| 5 | Gate (few-shot) | 차마다 LightGBM 후보 A 현재, B 이어 학습, C 잎 다시 맞춤, D 합성 베이스 + 라벨 전부, E 이전을 만든다. 차의 최근 주행 20%(최소 5개)로 검증해 고른다(채택 규칙은 아래). 입력은 Parquet 색인의 `infer.x`(52칸) + 장치 열 = 53칸이고, 라벨은 `server/reaction_labels.py`다. 결과는 run(kind `gate`)이고, models에 `kind: gbm3`, 헤드별 문턱, 보고서가 들어간다 | `ml/personal/gate.py` | 합성 차 로그로 시험 |
+| 6 | 차가 gbm3를 돌림 | P3의 새 kind `gbm3`: LightGBM 하나에 장치 열을 바꿔 3번 넣고 `RISK_RESPONSE3` [P(fan), P(ambient), P(dots)]를 낸다. P4는 V3와 같은 길이다 | `controller/qnx/p3_infer.cpp`, `controller/common/` | Python과 확률이 같은지(parity) |
+| 7 | AWS 끝에서 끝 | `terraform apply` → `deploy_api.sh` → publish·assign → 가짜 차 폴더에서 `sync.sh once`(합성 주행 1개 업로드, 모델 받기) → 지우고 `destroy` | `infra/aws` | 한 번, 몇 시간 안에 지움 |
+
+**게이트 채택 규칙** (2차 보고서 + 2026-11-28에 정한 빈칸):
+- 후보의 헤드 평균 ROC가 A보다 0.01 이상 높고, 어느 헤드도 A보다 0.01 넘게 낮지 않아야 한다.
+- 헤드는 검증에 양성 사건이 5개 이상일 때만 센다. 세는 헤드가 없으면 A다.
+- 주행 단위 bootstrap 200번 중 80% 이상에서 A를 이겨야 한다.
+- 누적 사건이 10개 미만인 차는 A다.
+- 이득 차이가 0.002 안이면 덜 바꾸는 쪽(A > C > E > B > D)을 고른다.
+- 설정 변형은 종류마다 2개까지다(B lr 0.05/0.1, C decay 0/0.5).
+- 문턱은 같은 검증 주행에서 헤드별로 다시 맞춘다.
+- 서버는 공용 베이스 하나와 차마다 current/previous를 둔다.
+
+**정한 것.**
+- 모델 파일과 배정 파일은 CloudFront에서 키 없이 받는다. 모델은 비밀이 아니고 기기 ID만 보인다. 서명 URL은 C1(기기별 인증)과 함께 한다.
+- 배정을 FastAPI가 아니라 S3 파일로 두어, EC2가 멈춰도 차가 모델을 받는다. 그림의 S3 → Inference 화살표와 같다.
+
+**순서.** 1 → 2 → 3 → 4(차 쪽이 끝까지 돎) → 5 → 6 → 7. 1~4는 AWS 없이 로컬에서 만들고 시험한다. 7은 마지막에 한 번만 켠다(비용).
+
+**진행 (2026-12-03).**
+
+| # | 상태 | 확인한 것 |
+|---|---|---|
+| 1 | **있음** | `ml/release.py publish·assign·assigned` (`--to s3://…` 또는 폴더). `ml/tests/test_release.py`: 같은 id에 다른 내용이면 거부, previous가 남음 |
+| 2·4 | **있음 (Mac sh)** | `controller/bringup/sync.sh once·loop·upload·poll`. 설정은 `state/sync.conf`(API, CDN, DEVICE_ID), 키는 `state/api.key`이고 `start.sh`가 `loop`를 띄운다. `server/tests/test_sync_agent.py`가 진짜 HTTP(uvicorn + 정적 폴더)로 확인한다: 업로드, 거부 파일 `.rejected`, 다시 돌려도 같음, 폴링·설치, 주행 중에는 받아만 둠, 되돌리기, 망가진 release 거부, 한 번에 하나. 보드에 `curl`과 sha256 도구가 있는지는 아직 모름(D-8) |
+| 3 | **있음** | `POST /api/uploads`(`?format=sh`면 줄 형식) → PUT → `POST /api/uploads/{id}/complete`. 폴더 저장소는 서버 자신의 PUT, S3는 서명 URL(키·크기·sha256·`If-None-Match` 서명). 실패한 파일은 `quarantine/`, 끝나지 않은 `uploads/`는 2일 뒤 지움(Terraform). `server/tests/test_uploads.py` |
+| 5 | **있음** | `ml/personal/gate.py base·run`. 공용 베이스는 v034(world v028, 20초)다. 합성 차(fleet 차 2) 두 번 갱신: v035는 B lr0.05(fan +0.11), v036은 B lr0.1(+0.038, bootstrap 0.87). C·D는 bootstrap 0.8을 넘지 못함. `ml/tests/test_gate.py` |
+| 6 | **있음 (Mac sim)** | P3 kind `gbm3`(`controller/common/gbm3.cpp`, 헤더 없이 lib만 있어도 빌드). `gbm3_predict`와 Python의 확률이 float64 입력에서 1e-12 안으로 같다. `ctx_sim_test.py build-lgbm v036/models`: P3가 gbm3를 읽고 P4가 72주기를 모두 썼으며, 주행 파일의 반응 라벨이 P4의 토큰과 같다. Pi 빌드는 아직 안 함 |
+| 7 | **확인 (2026-12-03, 시드니)** | apply → `deploy_api.sh` → v036 publish·assign → 가짜 차 폴더에서 `sync.sh once`를 돌렸다. 합성 주행 1개가 서명 URL로 S3에 올라가 201을 받았고, 차에 `.uploaded`가 생겼다. 서버 색인에 들어갔고 `uploads/`는 비었다. CloudFront로 release를 받아 해시를 확인하고 CURRENT를 바꿨다. 같은 서명 URL에 크기가 같은 다른 내용은 400, 같은 키를 다시 올리면 412, meta가 다른 파일의 complete는 422 → `quarantine/`. 끝난 뒤 버킷 버전까지 지우고 destroy했다(23개). 고친 것 두 가지: 서명 URL을 지역 주소(`s3.<region>.amazonaws.com`)로 만들었다(전역 주소는 새 버킷에 307). SigV4로 고정했다(조건부 쓰기는 V4만 받음) |

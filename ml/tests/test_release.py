@@ -142,3 +142,29 @@ def test_tar_has_no_mac_metadata(tmp_path):
     names = tarfile.open(fileobj=io.BytesIO(release._tar(out))).getnames()
     assert "release.json" in names and "models/weights.bin" in names
     assert not any(n.startswith("._") or "/._" in n for n in names)
+
+
+def test_publish_and_assign(tmp_path):
+    """publish → releases/<id>/ (FILES 마지막), 같은 id 다른 내용 거부, assign은 previous를 남김"""
+    need(V3), need(V1)
+    to = release.DirTarget(tmp_path / "bucket")
+    assert release.publish(V3, to, "rel-v3") == "rel-v3"
+    base = tmp_path / "bucket" / "releases" / "rel-v3"
+    assert sh("verify", str(base)).returncode == 0
+    assert release.publish(V3, to, "rel-v3") == "rel-v3"  # 같은 내용: 그대로
+    with pytest.raises(SystemExit):
+        release.publish(V1, to, "rel-v3")
+    with pytest.raises(SystemExit):
+        release.assign(to, "nope", "pi01")  # 올리지 않은 release
+    with pytest.raises(SystemExit):
+        release.assign(to, "rel-v3", "../x")
+    release.publish(V1, to, "rel-v1")
+    a = release.assign(to, "rel-v1", "default")
+    assert a["release_id"] == "rel-v1" and a["previous"] is None
+    a = release.assign(to, "rel-v3", "default")
+    assert (a["release_id"], a["previous"]) == ("rel-v3", "rel-v1")
+    a = release.assign(to, "rel-v3", "default")  # 같은 것을 다시: previous 유지
+    assert (a["release_id"], a["previous"]) == ("rel-v3", "rel-v1")
+    text = (tmp_path / "bucket/releases/assign/default.json").read_text()
+    assert '"release_id": "rel-v3"' in text.splitlines()[1], "one key per line for the car's sed"
+    assert release.assigned(to, "pi01") is None

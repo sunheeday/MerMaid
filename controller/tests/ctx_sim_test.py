@@ -3,6 +3,8 @@
 
   python3 controller/tests/ctx_sim_test.py <build 폴더> <ctx_gru · ctx_attn · ctx_xattn 모델 폴더>
   (ctest의 ctx_sim: cmake -DMM_CTX_MODEL=<모델 폴더>일 때만)
+  python3 controller/tests/ctx_sim_test.py <LightGBM 붙인 build 폴더> <gbm3 모델 폴더>   게이트가 고른 차별 LightGBM:
+  주행 1만 (문맥이 없어 P3는 토큰을 저장하지 않는다). response3 형식, P4가 매 주기를 씀, 주행 파일의 반응 라벨까지 같다
 
 - 정책 설정은 controller/config를 복사하고 thresholds.json만 kind response3로 바꾼다. base_th: fan·ambient는 높게(꺼진 채로
   음성 토큰 2개씩), 폰 dots는 낮게(자동으로 켜고 그대로 두면 양성 1개)
@@ -71,7 +73,7 @@ def ride(tmp, env, cfg, state, trip, k, logs=None):
             check(p7.wait_log("logging to", 0, 10), f"ride {k}: P7 up")
         start("p4_policy", "--config", cfg, "--state", state, "--log", log, "--hud", "--phone", "phone-a:20:1.0", "--once")
         p3 = start("p3_infer", "--models", MODELS, "--ctx-state", os.path.join(state, "ctx"), "--once")
-        check(p3.wait_log(r"ctx_(gru|attn|xattn) model loaded", 0, 10), f"ride {k}: P3 loaded the context model")
+        check(p3.wait_log(r"(ctx_(gru|attn|xattn)|gbm3) model loaded", 0, 10), f"ride {k}: P3 loaded the model")
         start("p2_feat", "--once")
         start("p1_acq", trip, "--speed", str(SPEED), "--timeout-ms", "1000",  # Mac이 바쁠 때도 (실시간 OS 아님)
               "--ring", RING if logs else "none")
@@ -101,6 +103,11 @@ def server_labels(logs, c1):
     n_cyc = len(r.cycles.get("phone-a", []))
     check(n_cyc >= RIDE_S // 10 - 1 and list(r.cycles) == ["phone-a"], f"ride file: LAB_CYC for phone-a ({n_cyc})")
     dense, picks = rl.label(r)
+    if KIND == "gbm3":  # P3가 토큰을 저장하지 않으므로 P4가 고른 개수로
+        check(len(picks) == c1["tokens"] and sum(x[3] for x in picks) == c1["tokens_pos"],
+              f"server labels: {len(picks)} tokens vs P4 {c1}")
+        print(f"server labels: {len(r.events)} events, tokens {picks}")
+        return
     car = sorted((d, lab) for _, d, lab in c1["tokens"])
     srv = sorted((d, lab) for _, _, d, lab in picks)
     check(car == srv, f"server labels: tokens (device, label) car {car} vs server {srv}")
@@ -141,29 +148,35 @@ def main():
         bad = [r for r in rows if not all(0 <= float(r[c]) <= 1 for c in ("p2", "p3", "p4"))
                or not all(math.isnan(float(r[c])) for c in ("p5", "p6"))]
         check(not bad, f"ride 1: RISK rows are [fan, ambient, dots, NaN, NaN] ({len(bad)} bad)")
-        check(re.search(r"phone-a history 0 tokens", procs["p3_infer"].text()) is not None, "ride 1: no history yet")
-        n1 = s3.get("tokens_added", 0)
-        check(n1 == s4.get("tokens", -1) and n1 == 5 and s4.get("tokens_pos") == 1 and s3.get("tokens_fail") == 0,
-              f"ride 1: tokens P4 {s4.get('tokens')} → P3 saved {n1}, fail {s3.get('tokens_fail')}")
-        c1 = read_ctx(ctx_file) if os.path.exists(ctx_file) else None
-        check(c1 is not None and c1["size_ok"] and c1["rides"] == 1 and len(c1["tokens"]) == n1,
-              f"ride 1: phone-a.ctx {c1 and (c1['rides'], len(c1['tokens']))}")
-        if c1:
-            devs = sorted({d for _, d, _ in c1["tokens"]})
-            check(devs == [0, 1, 2], f"ride 1: tokens for fan, ambient and dots ({devs})")
-            print(f"ride 1: {len(c1['tokens'])} tokens, positives {sum(l for _, _, l in c1['tokens'])}, "
-                  f"infer max {s3.get('infer_ms_max')} ms, commands {s4.get('commands')}")
-        server_labels(logs, c1)
+        if KIND == "gbm3":
+            check(s4.get("tokens", 0) >= 3 and s4.get("tokens_pos") == 1 and "tokens_added" not in s3,  # 개수는 모델 확률에 따라
+                  f"ride 1: P4 picked tokens {s4.get('tokens')}, gbm3 P3 keeps no history")
+            print(f"ride 1 (gbm3): infer max {s3.get('infer_ms_max')} ms, commands {s4.get('commands')}")
+            server_labels(logs, {"tokens": s4.get("tokens"), "tokens_pos": s4.get("tokens_pos")})
+        else:
+            check(re.search(r"phone-a history 0 tokens", procs["p3_infer"].text()) is not None, "ride 1: no history yet")
+            n1 = s3.get("tokens_added", 0)
+            check(n1 == s4.get("tokens", -1) and n1 == 5 and s4.get("tokens_pos") == 1 and s3.get("tokens_fail") == 0,
+                  f"ride 1: tokens P4 {s4.get('tokens')} → P3 saved {n1}, fail {s3.get('tokens_fail')}")
+            c1 = read_ctx(ctx_file) if os.path.exists(ctx_file) else None
+            check(c1 is not None and c1["size_ok"] and c1["rides"] == 1 and len(c1["tokens"]) == n1,
+                  f"ride 1: phone-a.ctx {c1 and (c1['rides'], len(c1['tokens']))}")
+            if c1:
+                devs = sorted({d for _, d, _ in c1["tokens"]})
+                check(devs == [0, 1, 2], f"ride 1: tokens for fan, ambient and dots ({devs})")
+                print(f"ride 1: {len(c1['tokens'])} tokens, positives {sum(l for _, _, l in c1['tokens'])}, "
+                      f"infer max {s3.get('infer_ms_max')} ms, commands {s4.get('commands')}")
+            server_labels(logs, c1)
 
-        # ---- 주행 2: 지난 토큰으로 문맥 ----
-        procs, rows = ride(tmp, env, cfg, state, trip, 2)
-        s3 = stats_of(procs["p3_infer"], "p3")
-        m = re.search(r"phone-a history (\d+) tokens", procs["p3_infer"].text())
-        check(m is not None and int(m.group(1)) == n1, f"ride 2: context from ride 1 ({m and m.group(1)} tokens)")
-        c2 = read_ctx(ctx_file) if os.path.exists(ctx_file) else None
-        check(c2 is not None and c2["rides"] == 2 and len(c2["tokens"]) == n1 + s3.get("tokens_added", 0)
-              and {r for r, _, _ in c2["tokens"]} == {0, 1}, f"ride 2: tokens appended {c2 and (c2['rides'], len(c2['tokens']))}")
-        print(f"ride 2: history {s3.get('history_ms_max')} ms, infer max {s3.get('infer_ms_max')} ms")
+            # ---- 주행 2: 지난 토큰으로 문맥 ----
+            procs, rows = ride(tmp, env, cfg, state, trip, 2)
+            s3 = stats_of(procs["p3_infer"], "p3")
+            m = re.search(r"phone-a history (\d+) tokens", procs["p3_infer"].text())
+            check(m is not None and int(m.group(1)) == n1, f"ride 2: context from ride 1 ({m and m.group(1)} tokens)")
+            c2 = read_ctx(ctx_file) if os.path.exists(ctx_file) else None
+            check(c2 is not None and c2["rides"] == 2 and len(c2["tokens"]) == n1 + s3.get("tokens_added", 0)
+                  and {r for r, _, _ in c2["tokens"]} == {0, 1}, f"ride 2: tokens appended {c2 and (c2['rides'], len(c2['tokens']))}")
+            print(f"ride 2: history {s3.get('history_ms_max')} ms, infer max {s3.get('infer_ms_max')} ms")
     finally:
         if not failures:
             shutil.rmtree(tmp, ignore_errors=True)

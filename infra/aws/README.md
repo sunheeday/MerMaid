@@ -6,6 +6,7 @@
 차·Mac ──HTTPS──▶ CloudFront ─┬─ /releases/*  ──▶ S3 releases/ (OAC, 캐시)
                               └─ 나머지 (/api) ──▶ EC2 :8080 FastAPI (캐시 안 함, 비밀 헤더 X-Origin-Verify)
 EC2 t4g.small: api 컨테이너 (ECR), 색인 Parquet (EBS), 원본 S3 rides/, Parquet 사본 1시간마다 S3 parquet/
+차 ──HTTPS(서명 URL)──▶ S3 uploads/ (로그 업로드, complete 때 서버가 검증해 rides/로)
 ```
 
 ## 쓰는 법
@@ -37,6 +38,18 @@ AWS_PROFILE=mermaid terraform destroy                   # 전부 지움 (S3 버�
 시드니 기준 월 약 22달러 (t4g.small 0.0212달러/시간, gp3 30 GB, 공인 IPv4, S3·ECR·CloudFront 소량). 켜져 있는 동안 데이터가 없어도 나간다.
 쓰지 않을 때는 destroy. 다시 만들면 CloudFront 주소가 바뀐다.
 
+## 모델 배포와 차의 sync (CLOUD_PLAN §11)
+
+```
+B=$(AWS_PROFILE=mermaid terraform output -raw bucket)
+AWS_PROFILE=mermaid python3 ml/release.py publish v036 --to s3://$B            # releases/<id>/ (CloudFront /releases/*)
+AWS_PROFILE=mermaid python3 ml/release.py assign <id> --device pi01 --to s3://$B   # 또는 --device default
+```
+
+차: `<MM>/state/sync.conf`에 `API=`·`CDN=` (둘 다 `terraform output url`), `DEVICE_ID=pi01`. `<MM>/state/api.key`에 API 키 (chmod 600).
+`start.sh`가 `sync.sh loop`를 띄운다. 업로드는 서명 URL로 S3에 바로 올라가고(`uploads/`), 서버가 complete에서 검증해 `rides/`로 옮긴다.
+배정 파일(`releases/assign/*.json`)은 1분 캐시, release 파일은 1년 캐시(바뀌지 않음). 둘 다 키 없이 받는다(모델은 비밀이 아님, 서명 URL은 C1과 함께).
+
 ## 아직 없는 것
 
-release를 S3 `releases/`에 올리는 `publish`(B5), 차의 자동 업로드·모델 받기(P8), 차 → S3 직접 업로드(B2, 서버 경유로 갈지 결정 대기).
+기기별 인증(C1), 학습 배치 예약 실행(B4: `ml/personal/gate.py`를 EC2에서 주 1회), 보드에서 sync.sh 확인(curl이 있는지).

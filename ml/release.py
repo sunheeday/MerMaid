@@ -4,6 +4,10 @@
     python3 ml/release.py push v029 [--host qnxuser@192.168.2.2] [--home /data/home/qnxuser/mermaid] [--force]
     python3 ml/release.py push v029 --local DIR                      SSH 대신 이 컴퓨터의 <DIR> (시험용)
     python3 ml/release.py status|rollback [--host … | --local DIR]
+    python3 ml/release.py publish v029 --to s3://BUCKET [--id ID]     release를 S3 releases/<id>/에 (CloudFront /releases/*로 차가 받음)
+    python3 ml/release.py assign ID --device pi01|default --to s3://BUCKET   차(또는 모든 차)에 그 release를 배정
+    python3 ml/release.py assigned --device pi01 --to s3://BUCKET     지금 배정 보기
+    (--to DIR이면 S3 대신 이 컴퓨터의 폴더: 시험과 로컬 HTTP 서버용. S3는 AWS_PROFILE 등 boto3 기본 자격 증명)
 
 release 폴더 (한 번 놓으면 바뀌지 않는다. 같은 id로 다른 내용을 놓으려 하면 차가 거부):
     release.json   {release_id, model_run, model_kind, feature_order_version, created, git, files: [{path, sha256, size}]}
@@ -16,7 +20,13 @@ release id 기본값: <YYYYMMDD>-<호스트>-<vNNN> (CLOUD_PLAN D-12). 주행 �
 push: release를 tar로 <home>/deploy/releases/<id>.part에 풀고, deploy.sh install을 차에서 돌린다 (스크립트는 SSH로 흘려 보내므로
 차의 저장소가 옛 것이어도 된다). 차가 주행 중이면 release는 놓지만 CURRENT는 바꾸지 않는다 (종료 코드 3, --force면 바꿈).
 장치의 IMU 장착값(imu_mount.json)은 차마다 다른 하드웨어 값이라 release에 넣지 않는다.
-나중에 서버(S3 releases/, CloudFront)와 차의 P8이 같은 폴더 모양을 쓴다.
+
+publish·assign (docs/architecture/CLOUD_PLAN.md §11-1, 그림의 S3 → Inference "Model polling"):
+    releases/<id>/...                 release 폴더 그대로. FILES를 마지막에 올린다 (FILES가 있으면 다 올라간 것).
+                                      같은 id에 FILES가 다르면 거부. Cache-Control 1년 (바뀌지 않으므로)
+    releases/assign/<device>.json     {"release_id", "previous", "assigned"}. 차의 sync.sh가 CloudFront로 읽는다
+                                      (<device>.json이 없으면 default.json). Cache-Control max-age=60
+되돌리기 = 이전 id를 다시 assign (assigned가 previous를 보여 줌).
 """
 from __future__ import annotations
 
@@ -44,6 +54,9 @@ POLICY = REPO / "controller" / "config" / "policy.json"
 DEFAULT_HOST = "qnxuser@192.168.2.2"
 DEFAULT_HOME = "/data/home/qnxuser/mermaid"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")
+DEVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+IMMUTABLE = "public, max-age=31536000, immutable"
+POINTER = "max-age=60"
 
 
 def _sha(p: pathlib.Path) -> str:
@@ -150,6 +163,104 @@ def push(v, host: str | None, home: str, local: pathlib.Path | None = None, rele
         return r.returncode
 
 
+class DirTarget:
+    """--to DIR: S3 대신 폴더 (키 = 상대 경로)"""
+
+    def __init__(self, root: pathlib.Path):
+        self.root = root
+
+    def get(self, key: str) -> bytes | None:
+        p = self.root / key
+        return p.read_bytes() if p.is_file() else None
+
+    def put(self, key: str, data: bytes, cache: str, ctype: str) -> None:
+        p = self.root / key
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.parent / f".{p.name}.tmp"
+        tmp.write_bytes(data)
+        tmp.replace(p)
+
+
+class S3Target:
+    def __init__(self, bucket: str, prefix: str = "", client=None):
+        if client is None:
+            import boto3
+
+            client = boto3.client("s3")
+        self.s3, self.bucket, self.prefix = client, bucket, prefix.strip("/")
+
+    def _k(self, key: str) -> str:
+        return f"{self.prefix}/{key}" if self.prefix else key
+
+    def get(self, key: str) -> bytes | None:
+        from botocore.exceptions import ClientError
+
+        try:
+            return self.s3.get_object(Bucket=self.bucket, Key=self._k(key))["Body"].read()
+        except ClientError as e:
+            if str(e.response.get("Error", {}).get("Code")) in ("NoSuchKey", "404", "NotFound"):
+                return None
+            raise
+
+    def put(self, key: str, data: bytes, cache: str, ctype: str) -> None:
+        self.s3.put_object(Bucket=self.bucket, Key=self._k(key), Body=data, CacheControl=cache, ContentType=ctype)
+
+
+def target(to: str):
+    if to.startswith("s3://"):
+        bucket, _, prefix = to[5:].partition("/")
+        if not bucket:
+            sys.exit(f"--to needs a bucket: {to!r}")
+        return S3Target(bucket, prefix)
+    return DirTarget(pathlib.Path(to))
+
+
+def _ctype(path: str) -> str:
+    return "application/json" if path.endswith(".json") else "text/plain" if path.endswith((".txt", "FILES")) \
+        else "application/octet-stream"
+
+
+def publish(v, dest, release_id: str | None = None, note: str = "") -> str:
+    """run → release → <dest>/releases/<id>/. 같은 id, 같은 FILES면 아무것도 안 함. 다르면 거부"""
+    with tempfile.TemporaryDirectory() as tmp:
+        rel = build(v, pathlib.Path(tmp), release_id, note)
+        rid = rel.name
+        base = f"releases/{rid}/"
+        files = (rel / "FILES").read_bytes()
+        have = dest.get(base + "FILES")
+        if have is not None:
+            if have != files:
+                sys.exit(f"release {rid} is already published with different files (releases are never overwritten)")
+            print(f"release {rid} already published, same files")
+            return rid
+        for p in sorted(x for x in rel.rglob("*") if x.is_file() and x.name != "FILES"):
+            k = p.relative_to(rel).as_posix()
+            dest.put(base + k, p.read_bytes(), IMMUTABLE, _ctype(k))
+        dest.put(base + "FILES", files, IMMUTABLE, "text/plain")  # 마지막: FILES가 있으면 다 올라간 것
+        print(f"published {rid} ({runs.resolve(v).name}), {len(files.splitlines())} files")
+        return rid
+
+
+def assigned(dest, device: str) -> dict | None:
+    b = dest.get(f"releases/assign/{device}.json")
+    return json.loads(b) if b else None
+
+
+def assign(dest, rid: str, device: str) -> dict:
+    """<device>(또는 default)에 release 배정. 올라가 있지 않은 release는 거부"""
+    if not DEVICE_RE.match(device):
+        sys.exit(f"bad device id {device!r}")
+    if not ID_RE.match(rid) or dest.get(f"releases/{rid}/FILES") is None:
+        sys.exit(f"release {rid} is not published")
+    old = assigned(dest, device) or {}
+    prev = old.get("release_id") if old.get("release_id") != rid else old.get("previous")
+    doc = {"release_id": rid, "previous": prev,
+           "assigned": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    # 차의 셸 스크립트가 sed로 읽으므로 한 줄에 키 하나
+    dest.put(f"releases/assign/{device}.json", (json.dumps(doc, indent=1) + "\n").encode(), POINTER, "application/json")
+    return doc
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python3 ml/release.py", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -168,7 +279,28 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--host", default=DEFAULT_HOST)
         p.add_argument("--home", default=DEFAULT_HOME, help="the car's mermaid folder")
         p.add_argument("--local", type=pathlib.Path, help="a folder on this computer instead of SSH")
+    p = sub.add_parser("publish")
+    p.add_argument("run")
+    p.add_argument("--to", required=True, help="s3://bucket[/prefix] or a folder")
+    p.add_argument("--id")
+    p.add_argument("--note", default="")
+    p = sub.add_parser("assign")
+    p.add_argument("release_id")
+    p.add_argument("--device", required=True, help="pi01, or default for every car without its own")
+    p.add_argument("--to", required=True)
+    p = sub.add_parser("assigned")
+    p.add_argument("--device", required=True)
+    p.add_argument("--to", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "publish":
+        publish(a.run, target(a.to), a.id, a.note)
+        return 0
+    if a.cmd == "assign":
+        print(json.dumps(assign(target(a.to), a.release_id, a.device)))
+        return 0
+    if a.cmd == "assigned":
+        print(json.dumps(assigned(target(a.to), a.device)))
+        return 0
     if a.cmd == "build":
         out = build(a.run, a.out or pathlib.Path(tempfile.mkdtemp(prefix="release-")), a.id, a.note)
         print(out)

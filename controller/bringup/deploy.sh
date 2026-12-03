@@ -2,6 +2,7 @@
 # 차의 배포 폴더 관리 (docs/architecture/CLOUD_PLAN.md C3a). QNX sh와 Mac sh에서 똑같이 돈다.
 #   sh deploy.sh verify  <release 폴더>          FILES의 크기(와 sha256 도구가 있으면 해시)를 확인
 #   sh deploy.sh install <MM> <release_id>       <MM>/deploy/releases/<id>.part → <id>, PREVIOUS ← CURRENT, CURRENT ← id
+#                                                (.part 없이 <id>가 이미 놓여 있으면 바꾸기만. sync.sh가 미뤘던 것·되돌리기에 씀)
 #   sh deploy.sh pick    <MM>                    시작할 때 쓸 release id (CURRENT, 깨졌으면 PREVIOUS). 없으면 빈 줄, 종료 1
 #   sh deploy.sh rollback <MM>                   CURRENT ↔ PREVIOUS
 #   sh deploy.sh status  <MM>
@@ -71,13 +72,17 @@ install)
     [ $# -eq 3 ] || die "usage: deploy.sh install <MM> <release_id>"
     mm=$2; id=$3; dep=$mm/deploy; rel=$dep/releases
     case $id in ""|*/*|.*) die "bad release id $id" ;; esac
-    [ -d "$rel/$id.part" ] || die "no $rel/$id.part"
-    verify "$rel/$id.part" || { rm -rf "$rel/$id.part"; die "release $id failed verification, removed"; }
-    if [ -d "$rel/$id" ]; then
-        cmp -s "$rel/$id/FILES" "$rel/$id.part/FILES" || die "release $id already exists with different files"
-        rm -rf "$rel/$id.part"
+    if [ ! -d "$rel/$id.part" ]; then
+        # 이미 놓인 release로 바꾸기만 (주행 중이라 미뤘던 것, 이전 release로 되돌리는 배정)
+        usable "$rel/$id" || die "no $rel/$id.part"
     else
-        mv "$rel/$id.part" "$rel/$id" || die "cannot place $id"
+        verify "$rel/$id.part" || { rm -rf "$rel/$id.part"; die "release $id failed verification, removed"; }
+        if [ -d "$rel/$id" ]; then
+            cmp -s "$rel/$id/FILES" "$rel/$id.part/FILES" || die "release $id already exists with different files"
+            rm -rf "$rel/$id.part"
+        else
+            mv "$rel/$id.part" "$rel/$id" || die "cannot place $id"
+        fi
     fi
     if riding "$mm" && [ "${FORCE:-0}" != "1" ]; then
         echo "deploy: ride in progress, $id is stored but CURRENT not changed (run install again after the ride)" >&2

@@ -5,7 +5,7 @@
 # 고정 폴더 (docs/architecture/CLOUD_PLAN.md C3a, MERMAID_HOME 기본 /data/home/qnxuser/mermaid):
 #   state/   자이로 바이어스, 허용도, 프로필, 개인 보정 calib/, V3 승객 토큰 ctx/ — 다음 시작에 이어진다
 #   logs/    P7 주행 파일 rides/*.sqlite와 session_count — 고정이라 ride_id(<기기>-<세션>-<주행>)가 겹치지 않는다
-#   deploy/  모델 release (python3 ml/release.py push vNNN 으로 Mac에서 보냄). CURRENT를 쓰고, 깨졌으면 PREVIOUS
+#   deploy/  모델 release (sync.sh가 서버에서 받거나, python3 ml/release.py push vNNN 으로 Mac에서 보냄). CURRENT를 쓰고, 깨졌으면 PREVIOUS
 # 모델·문턱을 손으로 정하려면 MODELS=… CONFIG=… (둘 다). 결과 폴더 out/drive_<월일_시분초>/ 에는 p*.out, cycles.csv만.
 # 끝내기: stop.sh. root가 아니면 UART3를 켤 수 없다 (이미 켜져 있으면 qnxuser로도 됨).
 MIN=${1:-120}
@@ -34,7 +34,7 @@ if [ -n "${MODELS:-}" ] && [ -n "${CONFIG:-}" ]; then
     RELEASE="(MODELS 직접 지정)"
 else
     RELEASE=$(sh controller/bringup/deploy.sh pick "$MM")
-    [ -n "$RELEASE" ] || { echo "배포된 모델 없음: Mac에서 python3 ml/release.py push vNNN"; exit 1; }
+    [ -n "$RELEASE" ] || { echo "배포된 모델 없음: sh controller/bringup/sync.sh once $MM 또는 Mac에서 python3 ml/release.py push vNNN"; exit 1; }
     MODELS=$MM/deploy/releases/$RELEASE/models
     CONFIG=$MM/deploy/releases/$RELEASE/config
 fi
@@ -45,6 +45,15 @@ R=out/drive_$(date +%m%d_%H%M%S)
 echo "센서를 2초 동안 움직이지 마세요 (자이로 보정)"
 HUD=${HUD:-1} RF=1 MODELS="$MODELS" CONFIG="$CONFIG" STATE="$STATE" LOGS="$LOGS" DEVICE_ID="$DEVICE_ID" DURATION_S=$((MIN * 60)) \
     nohup sh controller/qnx/run_live.sh "$R" 1 > "$R.run.log" 2>&1 &
+# P8 sync (controller/bringup/sync.sh): 닫힌 주행 올리기 + 배정된 모델 받기, 15분마다. state/sync.conf가 있을 때만.
+# 이미 돌고 있으면 sync.sh가 바로 끝난다. 주행 중에는 모델을 받아 두기만 하고 다음 시작부터 쓴다. stop.sh는 끄지 않는다
+if [ -f "$STATE/sync.conf" ]; then
+    if command -v nice > /dev/null 2>&1; then
+        nohup nice -n 10 sh controller/bringup/sync.sh loop "$MM" > /dev/null 2>&1 &
+    else
+        nohup sh controller/bringup/sync.sh loop "$MM" > /dev/null 2>&1 &
+    fi
+fi
 # 폰이 P6보다 먼저 브리지에 붙어 있어도 P6이 스스로 다시 끊어 등록한다 (#16: 시작 DROP 1초 뒤 한 번 더,
 # 모르는 연결에서 줄이 오면 그 연결에 DROP). 예전의 수동 "0|DROP" 쓰기는 P6과 같은 UART에 겹쳐 쓸 수 있어 뺐다
 sleep 20

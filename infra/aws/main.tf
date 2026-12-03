@@ -55,6 +55,12 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
     }
   }
   rule {
+    id     = "unfinished-uploads" # 차가 PUT만 하고 complete를 못 보낸 것 (sync.sh가 다음 바퀴에 다시 올림)
+    status = "Enabled"
+    filter { prefix = "uploads/" }
+    expiration { days = 2 }
+  }
+  rule {
     id     = "old-versions"
     status = "Enabled"
     filter {}

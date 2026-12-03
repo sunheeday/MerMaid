@@ -3,6 +3,7 @@
 // 모델 종류는 DIR/models.json의 "kind"로 고른다 (없으면 V1):
 //   misc5 (V1)   LightGBM 5개 → P(MISC>=2..6), 단조 보정, 개인 보정. RISK subtype RISK_MISC5
 //   ctx_gru / ctx_attn / ctx_xattn (V3) 문맥 모델: 요약(MLP 또는 FT) + 2단계(GRU, 인코더 어텐션 또는 교차 어텐션) (ctx_model.hpp)
+//   gbm3         게이트가 고른 차별 LightGBM (gbm3.hpp, ml/personal/gate.py). 출력은 V3와 같은 RISK_RESPONSE3, 문맥 없음
 //                → [P(fan), P(ambient), P(dots), NaN, NaN]. RISK subtype RISK_RESPONSE3
 //                --ctx-state 아래에 승객별 과거 토큰(ctx_history.hpp). 승객이 주행에 처음 보일 때 그 토큰으로 문맥을
 //                한 번 준비하고(지난 주행들의 것이라 주행 안에서는 안 바뀐다. gru는 상태 h까지, attn은 토큰 투영까지),
@@ -37,6 +38,9 @@
 #include "store.hpp"
 #ifdef MM_HAVE_LIGHTGBM
 #include "inference.hpp"
+#endif
+#ifdef MM_HAVE_GBM3
+#include "gbm3.hpp"
 #endif
 #include "log_messages.hpp"
 #include "messages.hpp"
@@ -81,6 +85,11 @@ int main(int argc, char** argv) {
 #ifdef MM_HAVE_LIGHTGBM
         std::unique_ptr<Inference> inf;
 #endif
+#ifdef MM_HAVE_GBM3
+        std::unique_ptr<Gbm3> g3;
+#endif
+        const bool gbm3 = kind == "gbm3";
+        const bool response3 = ctx || gbm3;
         std::unique_ptr<CtxModel> cm;
         std::unique_ptr<ctx::History> hist;
         if (ctx) {
@@ -97,6 +106,14 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "p3: models loaded in %.0f ms\n", inf->load_ms());
 #else
             throw std::runtime_error("this p3 was built without LightGBM: only ctx_gru / ctx_attn / ctx_xattn models");
+#endif
+        } else if (gbm3) {
+#ifdef MM_HAVE_GBM3
+            g3 = std::make_unique<Gbm3>(models);  // 입력 이름이 protocol과 다르면 여기서 거부
+            std::fprintf(stderr, "p3: gbm3 model loaded in %.0f ms (%d trees, %d inputs)\n", g3->load_ms(), g3->iterations(),
+                         g3->n_inputs());
+#else
+            throw std::runtime_error("this p3 was built without LightGBM: no gbm3 models");
 #endif
         } else {
             throw std::runtime_error("unknown model kind " + kind);
@@ -174,6 +191,11 @@ int main(int argc, char** argv) {
                         if (id != "default") e_of[id][v.seq] = e;
                         cal[r] = {};  // 개인 보정은 MISC 확률용
                     }
+                } else if (gbm3) {
+#ifdef MM_HAVE_GBM3
+                    P = g3->predict(X.data(), n);
+#endif
+                    for (int r = 0; r < n; r++) cal[r] = {};  // 개인 보정은 MISC 확률용
                 } else {
 #ifdef MM_HAVE_LIGHTGBM
                     P = inf->predict(X.data(), n);
@@ -182,7 +204,7 @@ int main(int argc, char** argv) {
                 const uint64_t dt = ipc::now_ns() - t0;
                 infer_max_ns = std::max(infer_max_ns, dt);
                 msg::RiskMsg out;
-                out.h.subtype = ctx ? msg::RISK_RESPONSE3 : msg::RISK_MISC5;
+                out.h.subtype = response3 ? msg::RISK_RESPONSE3 : msg::RISK_MISC5;
                 out.seq = v.seq;
                 out.t = v.t;
                 out.t_emit_ns = v.t_emit_ns;
@@ -219,6 +241,12 @@ int main(int argc, char** argv) {
                     e_of.clear();
                 }
                 if (!p4.send(&e, sizeof e)) std::fprintf(stderr, "p3: ride edge not delivered to p4\n");
+                if (type == msg::RIDE_END && gbm3) {
+                    // gbm3는 문맥이 없지만 P4는 주행 끝 토큰을 고른 뒤 TOKENS를 기다린다 (--once면 회신 뒤 끝남): 받아서 버린다
+                    static msg::TokensReply tr;
+                    msg::TokensReq req;
+                    if (!p4.send(&req, sizeof req, &tr, sizeof tr, 5000000000ULL)) tokens_fail++;
+                }
                 if (type == msg::RIDE_END && ctx) {
                     // P4가 고른 주기·장치·라벨로 토큰을 만들어 승객별 파일에 붙인다
                     static msg::TokensReply tr;

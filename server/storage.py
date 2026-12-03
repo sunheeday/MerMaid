@@ -62,6 +62,11 @@ class Storage:
     def check(self) -> None:
         """시작할 때 저장소에 닿는지 확인 (실패하면 예외)"""
 
+    def presign_put(self, key: str, sha256: str, size: int, expires: int = 900) -> dict | None:
+        """차가 서버를 거치지 않고 key에 직접 올릴 서명 PUT (docs/architecture/CLOUD_PLAN.md B2).
+        {"url", "headers"}: 보낼 때 headers를 그대로 붙여야 서명이 맞는다. 저장소가 직접 받지 못하면 None (서버가 받음)"""
+        return None
+
 
 class FileStorage(Storage):
     def __init__(self, root: str | Path):
@@ -118,7 +123,19 @@ class S3Storage(Storage):
 
         self.bucket, self.prefix = bucket, prefix.strip("/")
         self.url = f"s3://{bucket}/{self.prefix}" if self.prefix else f"s3://{bucket}"
-        self.s3 = client or boto3.client("s3")
+        if client is None:
+            from botocore.config import Config
+
+            # botocore 1.36부터 기본으로 CRC32 체크섬을 서명에 넣는다. 차는 sha256만 보내므로 필요할 때만.
+            # 서명 URL은 지역 주소로: 전역 주소(bucket.s3.amazonaws.com)는 새 버킷(us-east-1 밖)에 307로 답해 차의 PUT이 실패한다
+            region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+            custom = os.environ.get("AWS_ENDPOINT_URL_S3") or os.environ.get("AWS_ENDPOINT_URL")  # MinIO 등
+            kw = {"region_name": region, "endpoint_url": f"https://s3.{region}.amazonaws.com"} if region and not custom else {}
+            # 조건부 쓰기(If-None-Match)는 SigV4 서명만 받는다. endpoint_url을 주면 botocore가 서명 URL을 옛 방식으로 만들 수 있다
+            client = boto3.client("s3", config=Config(signature_version="s3v4", request_checksum_calculation="when_required",
+                                                      response_checksum_validation="when_required",
+                                                      s3={"addressing_style": "virtual"}), **kw)
+        self.s3 = client
         self.cache = Path(cache_dir)
         self.cache.mkdir(parents=True, exist_ok=True)
 
@@ -143,6 +160,17 @@ class S3Storage(Storage):
                 raise
             self.s3.create_bucket(Bucket=self.bucket)
         self.s3.put_bucket_versioning(Bucket=self.bucket, VersioningConfiguration={"Status": "Enabled"})
+
+    def presign_put(self, key: str, sha256: str, size: int, expires: int = 900) -> dict | None:
+        import base64
+
+        b64 = base64.b64encode(bytes.fromhex(sha256)).decode()
+        # 서명에 들어가는 값: 키, 크기, 내용 해시(S3가 받으면서 확인), 덮어쓰기 금지. 차가 다른 내용이나 크기를 보내면 S3가 거부
+        url = self.s3.generate_presigned_url("put_object", ExpiresIn=expires, HttpMethod="PUT", Params={
+            "Bucket": self.bucket, "Key": self._k(key), "ContentLength": size, "ChecksumSHA256": b64,
+            "IfNoneMatch": "*", "ContentType": "application/vnd.sqlite3"})
+        return {"url": url, "headers": {"x-amz-checksum-sha256": b64, "If-None-Match": "*",
+                                        "Content-Type": "application/vnd.sqlite3"}}
 
     def put_new(self, key: str, src: Path, sha256: str) -> bool:
         from botocore.exceptions import ClientError
