@@ -46,7 +46,7 @@ import java.util.Locale
 
 /** APP-06 설정: 큐 표시 · 연결 · 프로필 · 권한 (APP-F-41, 42) */
 @Composable
-fun SettingsScreen(act: MainActivity, tick: Int, onBack: () -> Unit, go: (Screen) -> Unit) {
+fun SettingsScreen(act: MainActivity, tick: Int, go: (Screen) -> Unit) {
     val ctx = LocalContext.current
     val s by Prefs.settings.collectAsState()
     var confirm by remember { mutableStateOf(false) }
@@ -61,7 +61,7 @@ fun SettingsScreen(act: MainActivity, tick: Int, onBack: () -> Unit, go: (Screen
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row2(Modifier.height(56.dp)) {
-            Row { Text("←", fontSize = 22.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 12.dp)); Text("설정", style = MaterialTheme.typography.titleLarge) }
+            Row { Text("설정", style = MaterialTheme.typography.titleLarge) }
         }
 
         SectionLabel("모션 큐")
@@ -114,7 +114,7 @@ fun SettingsScreen(act: MainActivity, tick: Int, onBack: () -> Unit, go: (Screen
             Row2 {
                 Column(Modifier.weight(1f)) {
                     Text("주행 기록 수집 동의", style = MaterialTheme.typography.titleMedium)
-                    Muted("멀미 점수와 차 속도(GPS)를 차량 컨트롤러에 저장해요. 끄면 보내지 않고 알림도 없어요")
+                    Muted("차 속도(GPS)를 차량 컨트롤러에 저장해요. 끄면 보내지 않아요")
                 }
                 Switch(s.logConsent, { v -> Prefs.setLogConsent(v) })
             }

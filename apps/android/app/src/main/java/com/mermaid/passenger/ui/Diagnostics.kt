@@ -61,7 +61,7 @@ import java.util.Locale
 
 /** APP-07 RF 진단: 5초 링 · 지표 · 로그 (APP-F-43). 로그는 기기 안에만 */
 @Composable
-fun DiagnosticsScreen(onBack: () -> Unit) {
+fun DiagnosticsScreen() {
     val ctx = LocalContext.current
     val live by Repo.live.collectAsState()
     val st by Repo.stats.collectAsState()
@@ -79,7 +79,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row2(Modifier.height(56.dp)) {
-            Row { Text("←", fontSize = 22.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 12.dp)); Text("RF 진단", style = MaterialTheme.typography.titleLarge) }
+            Row { Text("RF 진단", style = MaterialTheme.typography.titleLarge) }
         }
         MMCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
