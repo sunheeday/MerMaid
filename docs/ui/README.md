@@ -8,12 +8,12 @@
 기준: 이 저장소의 `protocol/` v1과 `docs/controller/RF_MESSAGES.md` (RF P5·P6).
 
 구현:
-- [`apps/android/`](../../../apps/android/README.md) — 탑승객 앱 (Kotlin, minSdk 31 · targetSdk 35)
-- [`apps/hud-web/`](../../../apps/hud-web/README.md) — 차량 디스플레이 · HUD · 탑승객 앱 웹 시연판
+- [`apps/android/`](../../apps/android/README.md) — 탑승객 앱 (Kotlin, minSdk 31 · targetSdk 35)
+- [`apps/hud-web/`](../../apps/hud-web/README.md) — 차량 디스플레이 · HUD · 탑승객 앱 웹 시연판
 
 ## 다시 만들기
 원본은 `src/*.html` (Chrome 인쇄). Windows에서:
 ```
-powershell -ExecutionPolicy Bypass -File docs/proposal/ui/build_pdf.ps1
+powershell -ExecutionPolicy Bypass -File docs/ui/build_pdf.ps1
 ```
 파일 이름의 버전은 각 HTML `<title>`에서 읽습니다.

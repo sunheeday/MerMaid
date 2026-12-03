@@ -1,6 +1,6 @@
-# docs/proposal/ui/src/*.html -> docs/proposal/ui/MerMaid_<name>_<version>.pdf (headless Chrome print)
+# docs/ui/src/*.html -> docs/ui/MerMaid_<name>_<version>.pdf (headless Chrome print)
 # Version is read from each HTML <title> (e.g. "... v0.2").
-# Run: powershell -ExecutionPolicy Bypass -File docs/proposal/ui/build_pdf.ps1
+# Run: powershell -ExecutionPolicy Bypass -File docs/ui/build_pdf.ps1
 # (ASCII only: Windows PowerShell 5.1 reads BOM-less scripts as ANSI)
 $ErrorActionPreference = 'Stop'
 $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
