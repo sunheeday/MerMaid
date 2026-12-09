@@ -9,8 +9,13 @@
 | Junmin Lee | Dept. of Information Systems | Hanyang University | junemin03@hanyang.ac.kr |
 | Hyeokjin Lee | Dept. of Information Systems | Hanyang University | dlgurwls0529@hanyang.ac.kr |
 
-**🎬 Video presentation:**  <!-- e.g. [![Video](https://img.youtube.com/vi/VIDEO_ID/0.jpg)]([https://www.youtube.com/watch?v=VIDEO_ID](https://youtu.be/j9kgHbNH6jo?si=FpqKQzI3Rvq07TBY)) -->
+
+**🎬 Video presentation:**
+
+[![MerMaid Video](https://img.youtube.com/vi/j9kgHbNH6jo/0.jpg)](https://youtu.be/j9kgHbNH6jo)
+
 **💻 Tech Vlog:** https://rough-shoemaker-ef4.notion.site/MerMaid-42be87c125318192a96ad3d6c74a1d55
+
 **📄 PPT:**
 
 ---
