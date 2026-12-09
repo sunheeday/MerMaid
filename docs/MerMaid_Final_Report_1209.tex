@@ -8,6 +8,9 @@
 \usepackage{array}
 \usepackage{listings}
 \usepackage{url}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{booktabs}
 \urlstyle{same}
 
 \lstset{basicstyle=\fontsize{6.3}{7.25}\selectfont\ttfamily,columns=fixed,basewidth=0.6em,
@@ -17,6 +20,16 @@
 % bold run-in heading of each requirement (FR-xx, NFR-xx)
 \newcommand{\FRhead}[1]{\par\noindent\textbf{#1}\par}
 
+\setcounter{topnumber}{4}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{6}
+\setcounter{dbltopnumber}{3}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\dblfloatpagefraction}{0.85}
 \begin{document}
 \renewcommand{\IEEEkeywordsname}{Keywords}
 
@@ -52,12 +65,14 @@ dlgurwls0529@hanyang.ac.kr}
 \maketitle
 
 \begin{abstract}
-As electric and autonomous vehicles turn the car into a space for entertainment and relaxation, motion sickness is becoming a major obstacle to passenger comfort, especially for occupants focused on screens. Because motion sickness accumulates over time rather than depending only on instantaneous acceleration, the timing and type of intervention must be decided proactively. This project builds a QNX-based embedded controller, prototyped on a Raspberry Pi 4, that estimates from vehicle acceleration and accumulated motion exposure how likely each passenger is to need each of three interventions (airflow, directional ambient lighting, and visual motion cues) within the next five minutes, and switches them on in order through a tiered policy over in-vehicle and mobile devices connected by Bluetooth Low Energy. What is predicted is the passenger's own reaction, that is, whether the passenger would turn an intervention on. A base model is built from synthetic rides with simulated reactions, and synthetic data are used for this step only. From then on the system is built to learn from the vehicles' own rides: every ride is logged on the controller and uploaded to a cloud hub built on Amazon S3, and new models are released through the hub, which the vehicle polls between rides. The base model is personalized along two axes, both designed, implemented, and compared. In the few-shot axis, a per-vehicle gradient boosting model is updated from that vehicle's rides, every update must pass a validation gate, and the personalized model reaches the vehicle through the hub. In the in-context axis, one model common to all vehicles is trained centrally from ride data in the same way, but no personal model is distributed through the hub: personalization takes place at inference, where the controller gives the model each passenger's history, which is kept inside the vehicle. The project demonstrates the feasibility of proactive, personalized, and continuously updated motion sickness intervention in an embedded vehicle environment.
+As electric and autonomous vehicles turn the car into a space for entertainment and relaxation, motion sickness is becoming a major obstacle to passenger comfort, especially for occupants focused on screens. Because motion sickness accumulates over time rather than depending only on instantaneous acceleration, the timing and type of intervention must be decided proactively. MerMaid is a QNX-based embedded controller, prototyped on a Raspberry Pi 4, that estimates every 10 seconds, for each passenger, how likely the passenger is to turn on each of three interventions (airflow, directional ambient lighting, and visual motion cues) within the next five minutes, and switches them on in order through a tiered policy over in-vehicle and mobile devices connected by Bluetooth Low Energy. Three kinds of model are released to the vehicle through a cloud hub on Amazon S3: a zero-shot risk model (five LightGBM classifiers of the sickness score), a few-shot per-vehicle LightGBM model whose every update must pass a validation gate, and an in-context model that reads the passenger's own history on the controller. The main model is the in-context model with an FT-Transformer feature encoder and a self-attention context model over the passenger's latest 128 reaction tokens. On held-out synthetic vehicles it raises the mean ROC-AUC from 0.66 without history to 0.879, and one cycle on the Raspberry Pi takes 10.3 ms, with a largest difference from PyTorch of $1.2\times10^{-7}$. On the TU Delft data of 17 real participants, a model trained only on synthetic rides reaches ROC-AUC 0.70 without any real label, against 0.67 for the Oman model. On the board, 100 Hz sampling lost none of 186,518 samples in a 31-minute ride replayed in real time. Ride logs are uploaded between rides, and a weekly batch retrains the models from them.
 \end{abstract}
 
 \begin{IEEEkeywords}
-motion sickness, proactive intervention, QNX, embedded system, personalization, in-context learning, cloud
+motion sickness, proactive intervention, QNX, embedded system, personalization, in-context learning, FT-Transformer, cloud
 \end{IEEEkeywords}
+
+\noindent\textbf{Project resources.} Demonstration video: \url{https://youtu.be/j9kgHbNH6jo}. Project blog: \url{https://rough-shoemaker-ef4.notion.site/MerMaid-42be87c125318192a96ad3d6c74a1d55}. Source code: \url{https://github.com/sunheeday/MerMaid}.
 
 %p1
 \section{Introduction}
@@ -72,7 +87,7 @@ motion sickness, proactive intervention, QNX, embedded system, personalization, 
 \hline
 \textbf{Roles} & \textbf{Name} & \textbf{Task description and etc.}\\
 \hline
-Embedded Software Developer, AI Developer & Seunghee Kim & Seunghee Kim integrates the MPU-6050 IMU with the Raspberry Pi and implements real-time data acquisition. As an AI developer, she trains and evaluates the GBM models through participant-level cross-validation and deploys their inference using the LightGBM C API and QNX-compatible C++ code. For the in-context model, she implements the FT-Transformer encoder and its C++17 evaluator on QNX and evaluates its accuracy and its cost per cycle against the MLP encoder, both on held-out synthetic vehicles and on the TU Delft data. She also implements the three-tier intervention policy and per-device tolerance updates, the ride logger, the on-controller evaluators of the personalized models, and the cloud hub (log server, model release, and the vehicle's sync agent), and validates inference consistency between the development PC and QNX controller. She builds LightGBM 4.6.0 from source on the Raspberry Pi as a shared library, keeps the ride logger off the control path so that writing a ride never delays a control cycle, and makes the sync agent install checksum-verified releases only between rides.\\
+Development Manager, Embedded Software Developer, AI Developer & Seunghee Kim & As development manager, Seunghee Kim keeps the shared protocol and the release process, schedules the integration of the four platforms, and runs the integrated tests on the board. She integrates the MPU-6050 IMU with the Raspberry Pi and implements real-time data acquisition. As an AI developer, she trains and evaluates the GBM models through participant-level cross-validation and deploys their inference using the LightGBM C API and QNX-compatible C++ code. For the in-context model, she implements the FT-Transformer encoder and the self-attention context model of the main release, their C++17 evaluator on QNX, and the comparison with the MLP encoder and the GRU and cross-attention context models, both on held-out synthetic vehicles and on the TU Delft data. She also implements the three-tier intervention policy and per-device tolerance updates, the ride logger, the on-controller evaluators of the personalized models, and the cloud hub (log server, model release, and the vehicle's sync agent), and validates inference consistency between the development PC and QNX controller. She builds LightGBM 4.6.0 from source on the Raspberry Pi as a shared library, keeps the ride logger off the control path so that writing a ride never delays a control cycle, and makes the sync agent install checksum-verified releases only between rides.\\
 \hline
 AI Developer, Data/Simulation Engineer, User, Customer & Hyeokjin Lee & As the representative user and customer, Hyeokjin Lee defines passenger scenarios and validates client requirements. He supports IMU data collection and logging, preprocesses the TU Delft dataset, and develops motion feature extraction, including acceleration RMS, MSDV, and Oman-model outputs, together with the signal groups and missing-value handling of the feature list. He also develops the Python-based synthetic driving simulator, generates training data through domain randomization, and implements MSSQ-based sensitivity initialization and the rest/re-exposure logic. He builds the synthetic reaction world in which simulated passengers turn devices on and off, from which the base models are trained, and the reaction labeler shared by the controller and the server, which turns logged on/off events into positive and negative examples. He designs the two personalization methods (few-shot GBM with a gate and the in-context model), including the validation set and acceptance rules of the gate and the tokens of the passenger history, and the weekly batch that trains the common model and runs the gate vehicle by vehicle. He evaluates both methods on synthetic fleets and on the TU Delft data.\\
 \hline
@@ -107,27 +122,27 @@ To address these needs, our project proposes a \textbf{QNX-based proactive motio
 
 \subsection{Related Software and Research}
 
-One relevant commercial solution is Apple's Vehicle Motion Cues, which uses built-in device sensors to detect vehicle movement and displays animated dots along the edges of an iPhone or iPad screen. These visual cues represent vehicle motion and are intended to reduce the sensory conflict experienced by passengers using their devices.
+One relevant commercial solution is Apple's Vehicle Motion Cues [1], which uses built-in device sensors to detect vehicle movement and displays animated dots along the edges of an iPhone or iPad screen. These visual cues represent vehicle motion and are intended to reduce the sensory conflict experienced by passengers using their devices.
 
-Our proposed system takes a \textbf{vehicle-centered approach} that goes beyond visual assistance through an individual device. Instead of relying solely on local screen-based cues, the system evaluates motion-related risk through a centralized vehicle controller and coordinates multiple interventions, including airflow, ambient lighting, and visual motion cues. Furthermore, the system considers accumulated exposure and individual sensitivity rather than applying the same response to every passenger.
+Our proposed system takes a \textbf{vehicle-centered approach} that goes beyond visual assistance through an individual device. Instead of relying solely on local screen-based cues, the system evaluates motion-related risk through a centralized vehicle controller and coordinates multiple interventions, including airflow, ambient lighting, and visual motion cues. Furthermore, the system considers accumulated exposure and individual sensitivity rather than applying the same response to every passenger, and it learns from the passengers' own reactions after deployment.
 
-Previous research also provides a foundation for motion sickness estimation. Irmak et al. investigated the relationship between acceleration amplitude, exposure duration, and motion sickness development using controlled motion experiments. Their findings demonstrate that motion sickness follows time-dependent accumulation and recovery dynamics and that individual sensitivity plays an important role in predicting discomfort. These findings support the use of mathematical models, such as the Oman model, together with lightweight machine learning techniques for estimating motion sickness risk.
+Previous research also provides a foundation for motion sickness estimation. Irmak et al. investigated the relationship between acceleration amplitude, exposure duration, and motion sickness development using controlled motion experiments. Their findings demonstrate that motion sickness follows time-dependent accumulation and recovery dynamics and that individual sensitivity plays an important role in predicting discomfort. These findings support the use of mathematical models, such as the Oman model, together with lightweight machine learning techniques for estimating motion sickness risk. Kotian et al. [20] showed that individual differences can be tracked with only two person-specific parameters of such a model, which supports giving the predictor each passenger's own history. A deep learning framework presented at SAE 2025 [21] predicts the sickness score as a time series from vehicle dynamics, but it predicts a score rather than the passenger's own reaction and does not run on an embedded controller. Xie et al. [22] measured how regenerative braking in electric vehicles affects motion sickness, which we reflect in the deceleration settings of our simulator.
 
 Building on these approaches, our project combines motion exposure analysis, personalized risk estimation, and adaptive intervention decisions within a QNX-based embedded system.
 
 \subsection{Proposed Approach and Scope}
 
-The proposed system will be implemented using a Raspberry Pi running QNX as a prototype vehicle-side controller. Vehicle acceleration data will be acquired from an inertial measurement unit (IMU) or prerecorded motion signals. The system will extract motion-related features, including acceleration RMS, cumulative Motion Sickness Dose Value (MSDV), exposure duration, and rest/re-exposure information.
+The system is implemented on a Raspberry Pi running QNX as a prototype vehicle-side controller. Vehicle acceleration data are acquired from an inertial measurement unit (IMU) or prerecorded motion signals. The system extracts motion-related features, including acceleration RMS, cumulative Motion Sickness Dose Value (MSDV), exposure duration, and rest/re-exposure information.
 
 Based on these features, the system performs \textbf{three-tier prediction and intervention}. For each of the three interventions, the model estimates the probability that this passenger would turn the intervention on within the next five minutes. A base model is built once from synthetic rides in which simulated passengers react; synthetic data are used for nothing else. A policy layer converts the three outputs into three interventions: airflow, ambient lighting, and visual motion cues. Screen ON and screen-attention information are used as intervention conditions rather than as training features. Higher-cost interventions use higher decision thresholds, longer confirmation periods, and narrower activation conditions to reduce unnecessary activation.
 
 AI models are trained and validated outside the vehicle. The trained inference logic is implemented as QNX-compatible C/C++ code, compiled for the target environment, and deployed to the Raspberry Pi. The QNX environment executes this code for real-time inference, decision-making, and device control. This approach separates model training from embedded execution and removes any dependency on Python-based machine learning libraries in QNX.
 
-The vehicle works without a network connection. Between rides, a sync agent uploads the closed ride logs to a cloud hub (Amazon S3) and polls the hub for a newly released model. The base model is then personalized from the passengers' real on/off reactions along two axes, both of which this project implements and compares: (i) a \emph{few-shot} axis, in which a batch on a cloud instance updates a per-vehicle Gradient Boosting Machine (GBM) from that vehicle's logs and releases the update only if it passes a validation gate, and (ii) an \emph{in-context} axis, in which one model shared by all vehicles is trained centrally from the uploaded rides, as the few-shot models are, but is not personalized by a release per vehicle: on the controller it reads the passenger's own history, kept in the vehicle, as an input at inference, so that no per-vehicle training is needed. An earlier version of the predictor estimated the sickness score (MISC) directly; it is kept to validate the motion features against the TU Delft data, which contain sickness scores but no reactions.
+The vehicle works without a network connection. Between rides, a sync agent uploads the closed ride logs to a cloud hub (Amazon S3) and polls the hub for a newly released model. Three kinds of model are released to the vehicles, and the controller runs whichever is assigned to it: (i) a \emph{zero-shot} risk model, five LightGBM classifiers of the sickness score (MISC) trained only on synthetic rides, which needs no data from the vehicle; (ii) a \emph{few-shot} model, one Gradient Boosting Machine (GBM) per vehicle that a weekly batch on a cloud instance updates from that vehicle's logs and releases only if it passes a validation gate; and (iii) an \emph{in-context} model shared by all vehicles, trained centrally from the uploaded rides, which reads the passenger's own history, kept in the vehicle, as an input at inference, so that no per-vehicle training is needed. The in-context model, with an FT-Transformer feature encoder [14] and a self-attention context model [16], is the main model of the project; an MLP encoder and GRU and cross-attention context models were built as alternatives and are compared in Section V.
 
-For model development and evaluation, this project will use synthetic driving data generated by a driving simulator, which provides vehicle signals that are not available in existing datasets, together with the TU Delft 2022 motion sickness dataset, which contains repeated motion exposure experiments and passenger-reported sickness levels and is used to validate the acceleration-based core of the model. Prediction performance will be evaluated using participant-level cross-validation and related classification metrics.
+For model development and evaluation, the project uses synthetic driving data generated by a driving simulator, which provides vehicle signals and passenger reactions that are not available in existing datasets, together with the TU Delft 2022 motion sickness dataset [7], which contains repeated motion exposure experiments and passenger-reported sickness levels and is used to validate the acceleration-based core of the model. The simulator's motion is calibrated against two public driving datasets, BATON-Sample [24] and comma2k19 [23]. Prediction performance is evaluated with person-level splits, so that no passenger of the test set is seen in training, and with ROC-AUC and PR-AUC.
 
-The main objective of this project is to \textbf{demonstrate the feasibility of proactive, personalized, and automated motion sickness intervention within an embedded vehicle environment}. Since the TU Delft dataset contains controlled one-axis motion stimuli without visual conditions or intervention outcomes, the current project will focus on validating risk estimation and intervention triggers rather than proving actual symptom reduction in real-world EVs. Further validation with realistic vehicle motion and passenger responses will be considered as future work.
+The main objective of this project is to \textbf{demonstrate the feasibility of proactive, personalized, and automated motion sickness intervention within an embedded vehicle environment}. Since the TU Delft dataset contains controlled one-axis motion stimuli without visual conditions or intervention outcomes, the project focuses on validating risk estimation and intervention triggers rather than proving actual symptom reduction in real-world EVs. Further validation with realistic vehicle motion and passenger responses is future work (Section VIII).
 
 \section{Requirements}
 
@@ -201,7 +216,7 @@ A trained model shall be published to the hub as an immutable, versioned release
 
 \FRhead{FR-11. Batch Learning from Ride Logs}
 
-A periodic batch shall turn uploaded ride logs into reaction labels (which passenger turned which device on or off, and when) and shall update the response model. A candidate model shall be released only if, on data not used for training, it is not worse than the model in use.
+A weekly batch shall turn uploaded ride logs into reaction labels (which passenger turned which device on or off, and when) and shall update the response model. A candidate model shall be released only if, on data not used for training, it is not worse than the model in use.
 
 \subsection{Non-Functional Requirements}
 
@@ -231,17 +246,17 @@ The system shall separate data acquisition, feature extraction, model inference,
 
 \subsection{Future Extension: EV-Specific Motion Sickness Mitigation}
 
-The implemented system addresses general motion sickness prediction and intervention. EV-specific signals are not model inputs at present: the first feature list reserved slots for regenerative braking, pedal input, and battery state, and they were removed in feature list version 5 because the prototype vehicle has no source for them (FR-01). An EV is seen by the model only through the motion it produces, which the IMU features already describe (jerk, and separate RMS values for deceleration and acceleration segments), and through the vehicle type and the EV experience stored in the passenger profile. The simulator drives both combustion and electric vehicles with several regeneration levels, so these motion patterns are present in the synthetic rides. As listed under future work in the project repository, the next steps are (i) to add EV-specific motion features that capture the patterns caused by rapid torque response and regenerative braking, and to refine the models with real EV driving data; (ii) to combine camera-based analysis with acceleration-based prediction, as described below; and (iii) to validate both with real-world EV drives and passenger responses.
+The implemented system addresses general motion sickness prediction and intervention. EV-specific signals are not model inputs at present: the first feature list reserved slots for regenerative braking, pedal input, and battery state, and they were removed in feature list version 5 because the prototype vehicle has no source for them (FR-01). An EV is seen by the model only through the motion it produces, which the IMU features already describe (jerk, and separate RMS values for deceleration and acceleration segments), and through the vehicle type and the EV experience stored in the passenger profile. The simulator drives both combustion and electric vehicles with several regeneration levels, so these motion patterns are present in the synthetic rides. The next steps are (i) to add EV-specific motion features that capture the patterns caused by rapid torque response and regenerative braking, and to refine the models with real EV driving data; (ii) to combine camera-based analysis with acceleration-based prediction, as described below; and (iii) to validate both with real-world EV drives and passenger responses.
 
 Assigning in-vehicle displays and airflow outlets to individual seats, which would make the shared interventions personal as well, is left for future work; the prototype treats the airflow unit and the vehicle display as shared devices.
 
 Furthermore, camera-based analysis of passenger head movements and visual attention may be combined with acceleration-based prediction through a multimodal AI model. This approach aims to improve personalized risk estimation in complex EV driving environments. Future evaluation using real-world EV driving data and passenger responses will be required to validate the effectiveness of these extensions.
 
-A further extension uses the collected data beyond the single vehicle: a navigation service that recommends routes avoiding the road segments on which passengers tend to become sick, and vehicles and driving software designed to use such a map. It is outlined at the end of Section VI.
+A further extension uses the collected data beyond the single vehicle: a navigation service that recommends routes avoiding the road segments on which passengers tend to become sick, and vehicles and driving software designed to use such a map. It is outlined in Section VIII.
 
 \section{Development Environment}
 
-This section describes the platforms, programming languages, tools, and estimated cost used to build the prototype. The development environment consists of four parts: development PCs (macOS / Windows / Linux) for source code editing, host-side testing, and model training; a Windows host PC running the QNX Software Development Platform (SDP), which provides the QNX OS 8 image and drivers for the target; the Raspberry Pi target running QNX OS 8, on which the controller is built and run; and a cloud hub on Amazon Web Services (AWS) that stores ride logs and model releases and runs the learning batch. In the demonstration, the controller communicates over Bluetooth Low Energy (BLE) with the passenger's Android phone and with a HUD simulator running on a development PC. Fig. 1 summarizes how these parts are connected during development, and Fig.~\ref{fig:arch} in Section V shows the architecture of the running system.
+This section describes the platforms, programming languages, tools, and cost used to build the prototype. The development environment consists of four parts: development PCs (macOS / Windows / Linux) for source code editing, host-side testing, and model training; a Windows host PC running the QNX Software Development Platform (SDP), which provides the QNX OS 8 image and drivers for the target; the Raspberry Pi target running QNX OS 8, on which the controller is built and run; and a cloud hub on Amazon Web Services (AWS) that stores ride logs and model releases and runs the learning batch. In the demonstration, the controller communicates over Bluetooth Low Energy (BLE) with the passenger's Android phone and with a HUD simulator running on a development PC. Fig. 1 summarizes how these parts are connected during development, and Fig.~\ref{fig:arch} in Section V shows the architecture of the running system.
 
 \subsection{Choice of Software Development Platform}
 
@@ -249,7 +264,7 @@ This section describes the platforms, programming languages, tools, and estimate
 
 
 \paragraph{QNX OS 8 on Raspberry Pi 4 (target)}
-The vehicle-side controller runs \textbf{QNX OS 8 on a Raspberry Pi 4 Model B with 8 GB of RAM}. QNX was selected because it is a microkernel real-time operating system (RTOS) widely used in automotive software. Its priority-based preemptive scheduling allows sensor sampling, inference, and device control to run on a predictable period, and its microkernel design isolates drivers and services as separate processes, so that a failure in one component (for example, the RF link) does not stop the others. These properties correspond to the responsiveness and safety requirements (NFR-01, NFR-02). The Raspberry Pi 4 was selected as a low-cost prototype of an in-vehicle controller. It provides a 64-bit quad-core ARM processor and I2C and UART interfaces for the IMU and the BLE bridge, and its 8 GB of memory is sufficient to hold the trained tree model and the feature buffers for the 10-second, 1-minute, and 5-minute windows.
+The vehicle-side controller runs \textbf{QNX OS 8 on a Raspberry Pi 4 Model B with 8 GB of RAM}. QNX was selected because it is a microkernel real-time operating system (RTOS) widely used in automotive software. Its priority-based preemptive scheduling allows sensor sampling, inference, and device control to run on a predictable period, and its microkernel design isolates drivers and services as separate processes, so that a failure in one component (for example, the RF link) does not stop the others. These properties correspond to the responsiveness and safety requirements (NFR-01, NFR-02). The Raspberry Pi 4 was selected as a low-cost prototype of an in-vehicle controller. It provides a 64-bit quad-core ARM processor and I2C and UART interfaces for the IMU and the BLE bridge, and its 8 GB of memory is far more than the controller needs: the five LightGBM classifiers take about 12.6 MB including test data, the in-context model about 0.4 MB, and the feature buffers for the 10-second, 1-minute, and 5-minute windows a few hundred kilobytes.
 
 \paragraph{Windows (QNX host PC)}
 QNX SDP 8.0 supports only Windows and Linux hosts and no longer supports macOS [8]. The SDP is therefore installed on a \textbf{Windows host PC}, which is used to prepare the QNX OS 8 image for the Raspberry Pi, to obtain drivers that the boot image lacks (for example, the PL011 serial driver used for the link to the BLE bridge), and to cross-compile for the AArch64 target with the \texttt{qcc} compiler. The builds recorded in the repository were made on the target itself: the QNX environment on the board provides a C/C++ compiler and CMake, so the source tree is copied from a development PC over SSH and built there with the same CMake project that is built natively on the development PCs; the LightGBM library is built on the board in the same way. One build description therefore serves both sides, and the macOS development PCs can deploy to the board without the SDP.
@@ -270,10 +285,10 @@ Ride logs and model releases are exchanged through \textbf{Amazon S3}, and a sin
 C/C++ is used for all software running on QNX, including data acquisition, feature extraction, model inference, the intervention policy, device management, and communication. C/C++ is natively supported by the QNX toolchain and POSIX API, requires no additional runtime, and gives predictable execution time and memory use on the target. The firmware of the ESP32-S3 BLE bridge is also written in C++ with the Arduino framework and the NimBLE BLE stack. The evaluator of the in-context model is written in standard C++17 without any external library, so that it builds on QNX with the same toolchain as the rest of the controller.
 
 \paragraph{Python}
-Python is used on the development PCs for data preprocessing, synthetic data generation, model training, and evaluation. Its scientific libraries (NumPy, pandas) allow the motion features and labels to be prepared and tested quickly before they are fixed in the C/C++ implementation. The log server is also written in Python, so that the code that reads ride files is shared between the server and the training scripts: it uses FastAPI with uvicorn for the API, boto3 for S3 (including presigned upload URLs), and Parquet files read by DuckDB as its index, which needs no database server. In the current implementation, however, the log server and all training share one machine: the models of both axes (the per-vehicle GBMs and the common in-context model) are trained by the batch on the single EC2 instance described above, and there is no separate training server.
+Python is used on the development PCs for data preprocessing, synthetic data generation, model training, and evaluation. Its scientific libraries (NumPy, pandas) allow the motion features and labels to be prepared and tested quickly before they are fixed in the C/C++ implementation. The log server is also written in Python, so that the code that reads ride files is shared between the server and the training scripts: it uses FastAPI with uvicorn for the API, boto3 for S3 (including presigned upload URLs), and Parquet files read by DuckDB as its index, which needs no database server. The log server and the weekly batch share the single EC2 instance described above: the per-vehicle GBMs of the few-shot model are trained there on the CPU. The in-context model, whose attention layers need a GPU, is trained on a rented GPU virtual machine (below).
 
 \paragraph{PyTorch}
-The in-context model is trained with PyTorch [17]. In the deployed configuration this training, like all training, belongs to the batch on the single EC2 instance (FR-11). The experiments of Section VI, which train many variants from scratch, were run instead on the development PCs and, for the attention variants, on a rented GPU virtual machine, because the instance has no GPU. PyTorch is not used on the vehicle: the trained weights are exported to a flat binary file and evaluated by the C++ code above (FR-05).
+The in-context model is trained with PyTorch [17]. Its first experiments ran on the CPUs of the development PCs; the main model (FT-Transformer and self-attention) and the 228 runs of the GPU comparison in Section V were trained on a GPU virtual machine rented from Nebius with one NVIDIA B300 GPU, which is started only for training and released afterwards. Training the main model takes about 3 minutes per seed on this GPU. PyTorch is not used on the vehicle: the trained weights are exported to a flat binary file and evaluated by the C++ code above (FR-05).
 
 \paragraph{POSIX shell}
 The sync agent on the vehicle is a POSIX shell script that uses \texttt{curl}. The same file runs on QNX and on the development PCs, where it is tested against a real HTTP server, and it adds no build dependency to the controller.
@@ -284,13 +299,48 @@ The sync agent on the vehicle is a POSIX shell script that uses \texttt{curl}. T
 \includegraphics{report_figs/tab2.pdf}
 \end{table}
 \begin{table}[!t]
-\caption{\label{tab:t3}Cost Estimation}
+\caption{\label{tab:t3}Project Cost}
 \centering
-\includegraphics{report_figs/tab3.pdf}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{|r|>{\raggedright\arraybackslash}p{44pt}|>{\raggedright\arraybackslash}p{64pt}|c|>{\raggedleft\arraybackslash}p{30pt}|>{\raggedleft\arraybackslash}p{30pt}|}
+\hline
+\textbf{\#} & \textbf{Item} & \textbf{Model} & \textbf{Qty} & \textbf{Unit (KRW)} & \textbf{Cost (KRW)}\\
+\hline
+1 & Controller board & Raspberry Pi 4 Model B (8 GB), heatsink & 1 & 231,000 & 231,000\\
+\hline
+2 & Storage & Coms microSD Class10 32 GB & 1 & 13,090 & 13,090\\
+\hline
+3 & Power supply & 5 V 3 A USB-C adapter, KC (WT-5V3A-C) & 1 & 6,050 & 6,050\\
+\hline
+4 & IMU sensor & MPU-6050 (GY-521) & 1 & 4,950 & 4,950\\
+\hline
+5 & BLE bridge & ESP32-S3-DevKitC-1-N8 & 1 & 29,557 & 29,557\\
+\hline
+6 & Jumper wires & 40P F/F socket cable, 20 cm & 1 & 935 & 935\\
+\hline
+7 & Test phone, development PCs & Galaxy S22+; team members' PCs & -- & -- & 0 (owned)\\
+\hline
+8 & QNX SDP 8.0, QNX OS 8 & Free non-commercial license [9] & -- & 0 & 0\\
+\hline
+9 & Open-source tools & Python, LightGBM, PyTorch, Git, VS Code, Android Studio, Arduino IDE & -- & 0 & 0\\
+\hline
+\multicolumn{5}{|l|}{\textbf{Hardware subtotal}} & \textbf{285,582}\\
+\hline
+10 & GPU training & Nebius GPU VM, 1 $\times$ NVIDIA B300, billed per hour & -- & -- & 70,000\\
+\hline
+11 & LLM service & Claude API, claude-opus-5-5, $\leq$10 requests & -- & -- & 5,000\\
+\hline
+12 & Cloud hub & AWS S3 and EC2 t4g.small, created only for tests & -- & -- & see text\\
+\hline
+\multicolumn{5}{|l|}{\textbf{Total (excluding AWS running cost)}} & \textbf{360,582}\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright Hardware: retail prices including VAT from DeviceMart, November 2026, excluding shipping. Claude API: 1,450 KRW per USD.
 \end{table}
 
 \paragraph{LightGBM}
-LightGBM [6] is an open-source gradient boosting framework used for the GBM base and the per-vehicle models of the few-shot axis, and for the earlier risk model. It was chosen because it handles missing values (NaN) inside tree splits without separate imputation, which matches the group-dropout training used for vehicles that provide different sets of signals, and because it supports monotone constraints on features whose physical direction is known. Because LightGBM itself is a C++ library with a C API, the same library is used on QNX for inference instead of a separately written evaluator. No prebuilt QNX package was available, so LightGBM 4.6.0 was built from source on the Raspberry Pi as a shared library (\texttt{lib\_lightgbm.so}), and the controller loads the model file saved by Python through the C API. The same LightGBM version (4.6.0) is used for training, so that the model file format is identical on both sides. A test with the five classifiers of the risk model (224, 102, 100, 100, and 100 trees) on 4,202 rows, including NaN values, zero values treated as missing, and values exactly at and $10^{-9}$ above and below split thresholds, gave identical tier decisions and a maximum probability difference of $2.2\times10^{-16}$ between Python and QNX. Loading the five models took 95 ms, and prediction took about 80~$\mu$s per row when rows are passed together and about 170~$\mu$s when they are passed one at a time.
+LightGBM [6] is an open-source gradient boosting framework used for the GBM base and the per-vehicle models of the few-shot axis, and for the zero-shot risk model. It was chosen because it handles missing values (NaN) inside tree splits without separate imputation, which matches the group-dropout training used for vehicles that provide different sets of signals, and because it supports monotone constraints on features whose physical direction is known. Because LightGBM itself is a C++ library with a C API, the same library is used on QNX for inference instead of a separately written evaluator. No prebuilt QNX package was available, so LightGBM 4.6.0 was built from source on the Raspberry Pi as a shared library (\texttt{lib\_lightgbm.so}), and the controller loads the model file saved by Python through the C API. The same LightGBM version (4.6.0) is used for training, so that the model file format is identical on both sides. A test with the five classifiers of the risk model (224, 102, 100, 100, and 100 trees) on 4,202 rows, including NaN values, zero values treated as missing, and values exactly at and $10^{-9}$ above and below split thresholds, gave identical tier decisions and a maximum probability difference of $2.2\times10^{-16}$ between Python and QNX. Loading the five models took 95 ms, and prediction took about 80~$\mu$s per row when rows are passed together and about 170~$\mu$s when they are passed one at a time.
 
 \paragraph{Android application}
 The passenger application targets Android, because the prototype is tested on a Samsung Galaxy S22+ running Android 16 (One UI 8.0). Android was chosen over iOS for two reasons. First, Android allows an application with the ``display over other apps'' permission to draw an overlay on top of any application [12], so the visual motion cues can be shown while the passenger watches a video in another application, which iOS does not allow. Second, the application can be built and installed with Android Studio on both macOS and Windows, without restrictions between the development PC's OS version and the phone's OS version. The application is written in Kotlin. The questionnaire and status screens use Jetpack Compose, and the overlay is a plain View attached through WindowManager, because overlay windows (\texttt{TYPE\_APPLICATION\_OVERLAY}) accept Views directly. BLE is handled with the standard Android BLE API without a third-party library. Table~\ref{tab:t2} summarizes the environment.
@@ -298,10 +348,14 @@ The passenger application targets Android, because the prototype is tested on a 
 \paragraph{HTML/JavaScript (HUD simulator)}
 The HUD simulator is a web page opened in Google Chrome on a development PC. It connects to the controller through the Web Bluetooth API, so it needs no installation and runs on both macOS and Windows. It displays a full-screen HUD with the airflow state and an ambient glow that moves to the side of the vehicle's acceleration.
 
-\subsubsection{Cost Estimation}
-Table~\ref{tab:t3} lists the estimated cost of building the prototype, including hardware purchases and software licenses. All hardware is purchased from DeviceMart, a Korean electronic parts store, and the prices are retail prices including VAT as of November 2026, excluding shipping. Items already owned by team members are marked in the Note column. The total cost of the prototype is estimated at about 286,000 KRW, of which the Raspberry Pi board accounts for about 80\%. The jumper wires connect the IMU (I2C) and the ESP32-S3 (UART) directly to the header pins of the Raspberry Pi, so no breadboard is needed. All software, including Android Studio and installing the application on the test phone, is available free of charge for this non-commercial project.
+\subsubsection{Project Cost}
+Table~\ref{tab:t3} lists the cost of building the prototype, including hardware purchases and software licenses. All hardware is purchased from DeviceMart, a Korean electronic parts store, and the prices are retail prices including VAT as of November 2026, excluding shipping. Items already owned by team members are marked in the Note column. The hardware of the prototype costs about 286,000 KRW, of which the Raspberry Pi board accounts for about 80\%. Two services used for model development add about 75,000 KRW, so that the whole project cost about 361,000 KRW, excluding the cloud hub, whose cost is described below. The jumper wires connect the IMU (I2C) and the ESP32-S3 (UART) directly to the header pins of the Raspberry Pi, so no breadboard is needed. All software, including Android Studio and installing the application on the test phone, is available free of charge for this non-commercial project.
 
-The cloud hub adds a running cost instead of a purchase. While it is running in the Sydney region it costs about 22 USD per month (the t4g.small instance at 0.0212 USD per hour, the 30 GB volume, one public IPv4 address, and S3 and container-registry use at prototype volume). Because the environment is created by Terraform, it is kept only for tests and demonstrations and destroyed afterwards, so the cost to date is a few hours of use. S3 charges for requests and stored volume but not for inbound data; at about 10 MB per hour of driving, a vehicle driven two hours a day adds about 0.6 GB per month.
+\emph{GPU.} The in-context models were trained on a Nebius GPU virtual machine with one NVIDIA B300, billed per hour and stopped after each session; the GPU sessions of the project, including the 228 runs of the comparison in Section V, cost 70,000 KRW in total.
+
+\emph{Claude API.} The specification of the synthetic reaction world and the calibration tool of the simulator (Section~\ref{sec:learn}) use the Claude Messages API (model \texttt{claude-opus-5-5}). Fewer than ten requests were sent in the whole project. One request of the calibration tool carries about 16,000 characters of instructions and summary statistics (about 4,000 input tokens) and returns at most 16,000 output tokens, including the model's reasoning. At the list price of 4 USD per million input tokens and 20 USD per million output tokens, the requests cost about 3.4 USD in total (about 5,000 KRW).
+
+The cloud hub adds a running cost instead of a purchase. While it is running in the Sydney region it costs about 22 USD per month (the t4g.small instance at 0.0212 USD per hour, the 30 GB volume, one public IPv4 address, and S3 and container-registry use at prototype volume). Because the environment is created by Terraform, it is kept only for tests and demonstrations and destroyed afterwards, so the cost to date is a few hours of use, well below 1 USD. The weekly batch adds one GPU session per week for the in-context model. S3 charges for requests and stored volume but not for inbound data; at about 10 MB per hour of driving, a vehicle driven two hours a day adds about 0.6 GB per month.
 
 \begin{table}[!t]
 \caption{\label{tab:t4}Development Environment}
@@ -331,9 +385,11 @@ Editor & Visual Studio Code & 1.144\\
 \hline
 Inference library (QNX) & LightGBM C API & 4.6.0, built from source on the Raspberry Pi (\texttt{lib\_lightgbm.so})\\
 \hline
-ML environment & Python, LightGBM, PyTorch & Python 3.12, LightGBM 4.6.0, NumPy 2.4, pandas 3.0; PyTorch for the in-context model (CPU on the PCs, a rented GPU VM for attention variants)\\
+ML environment & Python, LightGBM, PyTorch & Python 3.12, LightGBM 4.6.0, NumPy 2.4, pandas 3.0; PyTorch for the in-context model (CPU on the PCs; GPU VM for the main model)\\
 \hline
-LLM service & Claude API (Anthropic Python SDK) & anthropic $\geq$0.97, model claude-opus-5-5; API key from an environment variable, not stored in the repository\\
+GPU training & Nebius GPU VM & 1 $\times$ NVIDIA B300, rented per hour, CUDA\\
+\hline
+LLM service & Claude API (Anthropic Python SDK) & anthropic $\geq$0.97, model claude-opus-5-5, structured output (Pydantic); fewer than 10 requests; API key from an environment variable, not stored in the repository\\
 \hline
 Log server & FastAPI, DuckDB & FastAPI 0.115.6, uvicorn 0.34.0, boto3 $\geq$1.35, DuckDB $\geq$1.1, PyArrow $\geq$17; Docker Compose with SeaweedFS 4.50 as local S3\\
 \hline
@@ -380,7 +436,13 @@ ISO 2631-1 [4] defines the frequency weighting for low-frequency (0.1--0.5 Hz) m
 The SVC model [5] estimates the conflict between the sensed and the expected direction of gravity and has been recommended for vehicle control design. It is used to compute the sensory conflict feature when gyroscope data is available.
 
 \paragraph{TU Delft motion sickness dataset}
-The TU Delft dataset [7] contains motion sickness ratings (MISC) of 17 participants exposed to fore-aft oscillatory motion at four amplitudes (1, 1.5, 2, and 2.5 m/s$^2$), each session consisting of a motion phase, a 10-minute rest, and a re-exposure phase, together with MSSQ susceptibility scores. Because it contains only acceleration and MISC, it is used to validate the acceleration-based core of the model, while the full model is trained on synthetic driving data.
+The TU Delft dataset [7] contains motion sickness ratings (MISC) of 17 participants exposed to fore-aft oscillatory motion at four amplitudes (1, 1.5, 2, and 2.5 m/s$^2$), each session consisting of a motion phase, a 10-minute rest, and a re-exposure phase, together with MSSQ susceptibility scores. Because it contains only acceleration and MISC, it is used to validate the acceleration-based core of the model, while the full model is trained on synthetic driving data. MISC is reported every 30 s, and the sensor features that a vehicle would provide beyond the fore-aft acceleration are reconstructed by replaying each session as a virtual drive at a fixed 50 km/h; the labels are real, but these inputs are not measured (Section~\ref{sec:data}).
+
+\paragraph{BATON-Sample and comma2k19}
+BATON-Sample [24] and comma2k19 [23] are public recordings of real driving with acceleration. They contain no sickness scores or reactions and are used only to calibrate the motion of our simulator: over 15 motion features, the mean Kolmogorov--Smirnov (KS) distance between simulated and real rides fell from 0.38 to 0.14 after calibration.
+
+\paragraph{MSSQ-Short}
+The Motion Sickness Susceptibility Questionnaire in its short form [25] is used to initialise each passenger's sensitivity from the answers given in the application. Bos et al. [26] showed that the view of the outside reduces sickness, which motivates the visual cues that show vehicle motion at the edge of a screen.
 
 \paragraph{Driving simulator for synthetic data}
 Because no public dataset contains vehicle signals and motion sickness ratings together, a driving simulator is used to generate synthetic trips composed of straight driving, stops, turns, S-curves, roundabouts, and hills. A vehicle model outputs acceleration together with vehicle speed, pedal input, regenerative braking, battery state, navigation route, climate, and seat information on the same time axis, and motion sickness scores are generated with the Oman model. The same trip is replayed with different passenger sensitivities, seats, and regenerative braking settings (domain randomization) so that the model learns that the same motion can lead to different outcomes. The simulator is implemented in-house in Python.
@@ -389,7 +451,19 @@ Because no public dataset contains vehicle signals and motion sickness ratings t
 
 
 \paragraph{QNX SDP 8.0}
-QNX SDP 8.0 provides the QNX OS 8 target image, libraries, drivers, and the \texttt{qcc} cross-compiler. It is installed on the Windows host PC and used to prepare the target; the controller builds recorded in the repository were made on the board itself, as described above. b) Android Studio: Android Studio is the official integrated development environment for Android and is used to build, debug, and install the passenger application on the test phone over USB debugging. c) Arduino IDE: The Arduino IDE with the ESP32 board package is used to build and flash the BLE bridge firmware to the ESP32-S3. d) Visual Studio Code: Visual Studio Code is used as the common editor on macOS and Windows for C/C++ and Python code, with its integrated terminal and Git support. e) GitHub: GitHub hosts the project repository, including the controller source code, the training scripts, the exported model file, and this document, and is used for version control and code review among team members. f) Overleaf: Overleaf is used to write and share this document in \LaTeX{} with the IEEE conference template.
+QNX SDP 8.0 provides the QNX OS 8 target image, libraries, drivers, and the \texttt{qcc} cross-compiler. It is installed on the Windows host PC and used to prepare the target; the controller itself is built on the board with CMake, as described above.
+
+\paragraph{Android Studio, Arduino IDE, Visual Studio Code}
+Android Studio builds, debugs, and installs the passenger application on the test phone over USB debugging. The Arduino IDE with the ESP32 board package builds and flashes the BLE bridge firmware. Visual Studio Code is the common editor on macOS and Windows for C/C++ and Python, with its integrated terminal and Git support.
+
+\paragraph{Claude (Anthropic)}
+The Claude Messages API is called from Python with the Anthropic SDK to write the specification of the synthetic reaction world (persons, vehicles, driving situations, and reaction habits) and to propose bounded changes of the simulator configuration from summary statistics; only aggregate statistics are sent (NFR-03).
+
+\paragraph{Nebius GPU cloud and Terraform}
+A Nebius virtual machine with one NVIDIA B300 GPU trains the in-context model. Terraform describes the AWS hub, so it is created and destroyed with one command.
+
+\paragraph{GitHub and Overleaf}
+GitHub hosts the repository, including the controller source code, the training scripts, the exported models, and this document, and is used for version control and code review. Overleaf is used to write this document in \LaTeX{} with the IEEE conference template.
 
 \begin{figure}[!t]
 \centering
@@ -399,7 +473,7 @@ QNX SDP 8.0 provides the QNX OS 8 target image, libraries, drivers, and the \tex
 
 \subsection{Task Distribution}
 
-The responsibilities of each member follow Table~\ref{tab:t1}. Seunghee Kim is responsible for IMU sensor integration and real-time data acquisition (FR-01), GBM training and QNX inference (FR-03), and the three-tier intervention policy and per-device tolerance updates (FR-04 and FR-05). She also validates inference consistency between the development PC and QNX controller (FR-08), and she implements and evaluates the FT-Transformer encoder of the in-context model, from its PyTorch training to its C++ evaluator on QNX (FR-05, FR-08). Hyeokjin Lee supports IMU data collection and logging, preprocesses the TU Delft dataset, and develops motion feature extraction and the Oman model (FR-02). He also implements the synthetic driving simulator and domain-randomized training data generation (FR-03). Yookyung Jung is responsible for passenger profile storage (FR-05), QNX device management (FR-06), and the ESP32-S3 BLE bridge, RF communication, and connection reliability (FR-07). Junmin Lee develops the Android application and HUD simulator interfaces, including MSSQ profile setup, screen-state and attention reporting, manual override, airflow and ambient lighting displays, and visual motion cues (FR-05 and FR-07). For the requirements added in this phase, Seunghee Kim implements ride logging and upload, model release and polling, and the on-controller evaluators (FR-09, FR-10, and the controller side of FR-05), and Hyeokjin Lee designs and evaluates the personalized models and their labels (FR-05, FR-11). All members participate in FR-08 evaluation and the integrated demonstration.
+The responsibilities of each member follow Table~\ref{tab:t1}. Seunghee Kim is responsible for IMU sensor integration and real-time data acquisition (FR-01), GBM training and QNX inference (FR-03), and the three-tier intervention policy and per-device tolerance updates (FR-04 and FR-05). She also validates inference consistency between the development PC and QNX controller (FR-08), and she implements and evaluates the main in-context model, the FT-Transformer encoder with the self-attention context model, from its PyTorch training on the GPU to its C++ evaluator on QNX (FR-05, FR-08). As development manager she also coordinates integration and releases. Hyeokjin Lee supports IMU data collection and logging, preprocesses the TU Delft dataset, and develops motion feature extraction and the Oman model (FR-02). He also implements the synthetic driving simulator and domain-randomized training data generation (FR-03). Yookyung Jung is responsible for passenger profile storage (FR-05), QNX device management (FR-06), and the ESP32-S3 BLE bridge, RF communication, and connection reliability (FR-07). Junmin Lee develops the Android application and HUD simulator interfaces, including MSSQ profile setup, screen-state and attention reporting, manual override, airflow and ambient lighting displays, and visual motion cues (FR-05 and FR-07). For the requirements added in this phase, Seunghee Kim implements ride logging and upload, model release and polling, and the on-controller evaluators (FR-09, FR-10, and the controller side of FR-05), and Hyeokjin Lee designs and evaluates the personalized models and their labels (FR-05, FR-11). All members participate in FR-08 evaluation, the integrated demonstration, and the demonstration video.
 
 \section{Specifications}
 
@@ -508,9 +582,23 @@ every 100 ms:
 The model predicts, for each of the three devices (fan, ambient, dots), the probability that this passenger would turn the device on within the next five minutes (the events that count as turning it on, and the cycles that count as not doing so, are defined in FR-05). Five minutes gives enough lead time for airflow to take effect and for the passenger to look away from the screen. The target is the passenger's \emph{reaction} rather than a sickness score for a practical reason: a MISC label exists only when a passenger reports a score, which real rides rarely provide, whereas every ride records which passenger turned which device on or off. A predictor of reactions can therefore keep learning from every vehicle after deployment. Each tier of FR-04 reads the output of its own device.
 
 \begin{table}[!t]
-\caption{\label{tab:t7}Model Kinds Evaluated by P3}
+\caption{\label{tab:t7}Model Kinds Released to the Controller}
 \centering
-\includegraphics{report_figs/tab7.pdf}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{36pt}|>{\raggedright\arraybackslash}p{58pt}|>{\raggedright\arraybackslash}p{44pt}|>{\raggedright\arraybackslash}p{78pt}|}
+\hline
+\textbf{Kind} & \textbf{Evaluator on QNX} & \textbf{Output} & \textbf{Personalized by}\\
+\hline
+\texttt{ctx\_attn} (in-context, main) & Own C++17 code: FT-Transformer encoder, self-attention over 128 tokens & P(on) for fan, ambient, dots & Passenger history read at inference (FR-05, axis B)\\
+\hline
+\texttt{gbm3} (few-shot) & LightGBM C API, one booster evaluated once per device & P(on) for fan, ambient, dots & Per-vehicle update chosen by the gate (FR-05, axis A)\\
+\hline
+\texttt{misc5} (zero-shot) & LightGBM C API, five boosters & P(MISC $\geq k$), $k=2..6$ & Questionnaire profile only\\
+\hline
+\texttt{ctx\_gru}, \texttt{ctx\_xattn} (alternatives) & Own C++17 code, MLP or FT encoder & P(on) for fan, ambient, dots & Passenger history (compared in Sec.~\ref{sec:eval})\\
+\hline
+\end{tabular}
 \end{table}
 
 \subsubsection{Base model from synthetic reactions}
@@ -520,7 +608,7 @@ Before any vehicle has logs, a \emph{base model} is needed. It is built from syn
 
 \item \textbf{GBM base (}\texttt{gbm3}\textbf{):} one LightGBM booster [6] on the 49 enabled features plus a device index, trained on the cycles in which the simulated passenger could have turned the device on. Monotone constraints are applied to features whose physical direction is known: MSDV, the Oman score, sensitization, the 5-minute fore-aft and lateral RMS, ride time, and personal sensitivity can only increase the output. It is the starting point of every vehicle in the few-shot axis.
 
-\item \textbf{In-context base (}\texttt{ctx\_*}\textbf{):} the two-stage network of FR-05. Its first stage is trained on a common synthetic population, and its second stage on synthetic passengers with several rides each, so that it learns \emph{how to read} a history. On the vehicle it is not trained further; it reads the real passenger's history. The base itself is later replaced by a common model trained centrally on real rides (FR-11).
+\item \textbf{In-context base (}\texttt{ctx\_attn}\textbf{):} the two-stage network of FR-05, with the FT-Transformer encoder and the self-attention context model. Its first stage is trained on a common synthetic population, and its second stage on synthetic passengers with several rides each, so that it learns \emph{how to read} a history. On the vehicle it is not trained further; it reads the real passenger's history. The base itself is later replaced by a common model trained centrally on real rides (FR-11).
 
 \end{itemize}
 
@@ -532,8 +620,8 @@ P3 selects its evaluator from the \texttt{kind} field of \texttt{models.json} in
 \paragraph{Inference per passenger}
 The 46 vehicle slots (G1, G2, G5, G6, G9) are computed once per cycle. For every registered phone i, P3 forms one input vector by filling the six passenger slots (G8, G10) for that phone and evaluates the model once. Personal devices use their own result; shared devices (the airflow unit and the vehicle display) use the maximum over all registered phones, so that the most sensitive passenger present determines the shared response, and the cost of a wrong airflow or ambient activation for the other passengers is low by design (FR-04). When no phone is registered, a default profile (sensitivity 1.0, population-mean MSSQ of 12.90) is used; the in-context model evaluates this row without history and stores no history for it.
 
-\subsubsection{Earlier stage: the risk model}
-The first version of the predictor estimated sickness itself: five LightGBM classifiers answer whether the highest MISC within the next five minutes will be at least k, for $k=2,\ldots,6$, with outputs corrected so that $P(\geq k)$ never increases with k. It is trained on synthetic trips whose MISC labels come from the Oman model, with a copy of the training data in which whole signal groups are removed with the probabilities in Table~\ref{tab:t6}, so that one model serves vehicles with different equipment. This model is no longer the deployed predictor, but it has two remaining uses. First, the TU Delft dataset contains MISC and no reactions, so the risk form is the only one that can be checked against real people; it is used to validate the motion features and the Oman-based core (Section VI). Second, the controller can still load it (\texttt{misc5}), with Tier 1 reading $P(\geq 3)$ and Tiers 2 and 3 reading $P(\geq 4)$.
+\subsubsection{Zero-shot model: the risk model}
+The zero-shot kind estimates sickness itself: five LightGBM classifiers answer whether the highest MISC within the next five minutes will be at least k, for $k=2,\ldots,6$, with outputs corrected so that $P(\geq k)$ never increases with k. It is trained on synthetic trips whose MISC labels come from the Oman model, with a copy of the training data in which whole signal groups are removed with the probabilities in Table~\ref{tab:t6}, so that one model serves vehicles with different equipment. It needs no data from the vehicle and is the release for a vehicle that has no logs yet; the controller loads it as \texttt{misc5}, with Tier 1 reading $P(\geq 3)$ and Tiers 2 and 3 reading $P(\geq 4)$. It has a second use: the TU Delft dataset contains MISC and no reactions, so the risk form is the only one that can be checked against real people, and it validates the motion features and the Oman-based core (Section~\ref{sec:eval}).
 
 \subsubsection{Procedure}\leavevmode
 \begin{lstlisting}
@@ -559,12 +647,43 @@ every 10 s:
 
 
 
-The LightGBM kinds use the LightGBM 4.6.0 library built for QNX (\texttt{lib\_lightgbm.so}), so the trees are evaluated by the same code as in Python, including the handling of missing values. Models are loaded once at start-up; in the test above, loading five models took 95 ms, and one cycle for nine phones (nine rows, five models) took at most 0.90 ms, which is negligible compared with the 10-second period.
+The LightGBM kinds use the LightGBM 4.6.0 library built for QNX (\texttt{lib\_lightgbm.so}), so the trees are evaluated by the same code as in Python, including the handling of missing values. Models are loaded once at start-up; on the board, loading the five classifiers of \texttt{misc5} took 95 ms, and one cycle for nine phones (nine rows, five models) took at most 0.90 ms. The main in-context model loads in 3.6 ms and takes a median of 10.3 ms per cycle for one passenger with 128 tokens (Table~\ref{tab:board}). Both are negligible compared with the 10-second period.
 
 \begin{table}[!t]
 \caption{\label{tab:t8}Intervention Policy}
 \centering
-\includegraphics{report_figs/tab8.pdf}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{|c|>{\raggedright\arraybackslash}p{44pt}|>{\raggedright\arraybackslash}p{30pt}|>{\raggedright\arraybackslash}p{52pt}|c|>{\raggedright\arraybackslash}p{36pt}|}
+\hline
+\textbf{Tier} & \textbf{Device} & \textbf{Input} & \textbf{False on limit} & \textbf{Hold} & \textbf{Gate}\\
+\hline
+1 & Airflow unit (HUD sim.), shared & max risk of tier 1 & $\leq$1.0 per hour & 10 s & None\\
+\hline
+2 & Vehicle display (HUD), shared & max risk of tier 2 & $\leq$0.5 per hour & 1 min & Display on\\
+\hline
+3 & Passenger phone, personal & own risk of tier 3 & $\leq$0.25 per hour & 2 min & Screen ON and attention\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright max: maximum over registered phones (FR-03). Hold times, gates, the off rule, and the cooldown are the same for every model kind (\texttt{policy.json}); the input and the threshold come with each release (Table~\ref{tab:thmodel}).
+\end{table}
+\begin{table}[!t]
+\caption{\label{tab:thmodel}Thresholds per Model Kind}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{50pt}|>{\raggedright\arraybackslash}p{50pt}|c|c|c|>{\raggedright\arraybackslash}p{58pt}|}
+\hline
+\textbf{Model (run)} & \textbf{Input of tiers 1, 2, 3} & \textbf{T1} & \textbf{T2} & \textbf{T3} & \textbf{Chosen on}\\
+\hline
+In-context, main (\texttt{ctx\_attn}, v032) & $P_{\mathrm{fan}}$, $P_{\mathrm{amb}}$, $P_{\mathrm{dots}}$ & 0.89 & 0.95 & 0.95 & Scored fleet trips 25--48; limits of Table~\ref{tab:t8}\\
+\hline
+Few-shot base (\texttt{gbm3}, v034) & $P_{\mathrm{fan}}$, $P_{\mathrm{amb}}$, $P_{\mathrm{dots}}$ & 0.32 & 0.26 & 0.25 & 60 validation persons; limits of Table~\ref{tab:t8}\\
+\hline
+Zero-shot (\texttt{misc5}, v018) & $P(\mathrm{MISC}\geq3)$, $P(\mathrm{MISC}\geq4)$, $P(\mathrm{MISC}\geq4)$ & 0.46 & 0.47 & 0.54 & Policy replay on 18 held-out persons; T1: detection rate $\geq$0.85\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright Thresholds of different kinds are not comparable: the in-context model, which reads the passenger's history, gives probabilities near 1 when it is sure, while \texttt{gbm3} predicts the rate of a 10-second row without history and stays low. A per-vehicle \texttt{gbm3} release re-picks its thresholds on that vehicle's latest rides and keeps those of the model in use when there are too few events.
 \end{table}
 \begin{table}[!t]
 \caption{\label{tab:t9}Device Tolerance Update Rules (All Devices)}
@@ -611,7 +730,7 @@ The three interventions differ in how much a wrong activation disturbs the passe
 
 \begin{itemize}
 
-\item \textbf{Threshold:} the threshold of device $d$ is \texttt{base\_th[tier(d)] + tol[d]}, where \texttt{base\_th} is the lowest value that keeps false automatic activations on held-out rides at or below the limit of the tier (1.0, 0.5, and 0.25 per hour) and can be changed without retraining, and $\mathrm{tol}[d]$ is the device tolerance of FR-05. Shared devices read the maximum risk over registered phones; a phone reads its own risk.
+\item \textbf{Threshold:} the threshold of device $d$ is \texttt{base\_th[tier(d)] + tol[d]}, where \texttt{base\_th} is the lowest value that keeps false automatic activations on held-out rides at or below the limit of the tier (1.0, 0.5, and 0.25 per hour). It is picked for each model on its own held-out data and shipped in the release (Table~\ref{tab:thmodel}): 0.89, 0.95, and 0.95 for the main model, 0.32, 0.26, and 0.25 for the few-shot base, and 0.46, 0.47, and 0.54 for the zero-shot model, whose first tier instead keeps a detection rate of at least 0.85 because it has no reaction labels. It can be changed without retraining, and $\mathrm{tol}[d]$ is the device tolerance of FR-05. Shared devices read the maximum risk over registered phones; a phone reads its own risk.
 
 \item \textbf{Hold time:} the probability must stay above the threshold for 1, 6, or 12 consecutive cycles (10 s, 1 min, 2 min) before the device is turned on. A single speed bump or lane change raises the probability only briefly.
 
@@ -691,20 +810,20 @@ on QNX (P3, kind gbm3), every 10 s, for each phone i:
 \subsubsection{Axis B: in-context model}
 The in-context base of FR-03 is shared by all vehicles, and personalization happens on the controller: the model reads the passenger's own past tokens as an additional input. Its weights are learned centrally, first from synthetic rides (the base) and afterwards from the uploaded ride logs of all vehicles (FR-11), and every vehicle receives the same release; what differs between passengers is only the history file on the controller, which never leaves the vehicle. The model has two stages (Fig.~\ref{fig:arch}).
 
-\emph{Stage 1, feature encoder.} The 49 enabled features are standardised, clipped to $\pm5$, and missing values are replaced by zero and marked with 49 presence flags. The encoder maps this input to a 32-dimensional summary e. Two encoders are implemented: an MLP ($98\rightarrow128\rightarrow64\rightarrow32$, GELU) and an FT-Transformer [14], in which every feature becomes a token, a missing feature is replaced by a learned token, and the summary is the output at the class token. A linear head on e gives a history-free prediction $p_0$.
+\emph{Stage 1, feature encoder.} The 49 enabled features are standardised and clipped to $\pm5$. The main release uses an FT-Transformer [14]: every feature becomes a 32-dimensional token (its value times a learned vector plus a learned bias), a missing feature is replaced by a learned \emph{missing} token instead of a zero, a class token is prepended, and two transformer layers (4 heads, feed-forward width 64) mix the 50 tokens; the output at the class token is the 32-dimensional summary e. Because each feature is a token, the encoder can tell a missing signal from a zero and learns which features matter together in a given situation. The alternative encoder is an MLP ($98\rightarrow128\rightarrow64\rightarrow32$, GELU) on the features and 49 presence flags. A linear head on e gives a history-free prediction $p_0$.
 
 \emph{Tokens.} A token is $c=[\,e\parallel\mathrm{onehot(device)}\parallel\mathrm{reaction}\,]$, 36 values, and comes only from the passenger's earlier rides. The most recent 128 tokens are used.
 
-\emph{Stage 2, context model.} Three context models are implemented: a GRU [15], whose final hidden state h (64 values) summarises the tokens in time order, with the output $p=\sigma(\mathrm{head}([\,W_q e\parallel h\,]))$; a transformer encoder [16] over the current situation and the tokens together (\texttt{attn}); and a cross-attention model in which a single query built from e attends to the tokens (\texttt{xattn}). With no tokens the model falls back to the common behaviour of stage 1.
+\emph{Stage 2, context model.} The main release uses self-attention (\texttt{attn}): the current situation e and the passenger's tokens are projected to 64 dimensions, a learned type embedding marks which position is the current situation and which are past tokens, and a transformer encoder [16] with two layers (4 heads, feed-forward width 128) lets every position attend to every other; the output at the first position, the current situation, goes through a linear layer $64\rightarrow3$ and a sigmoid to give the three probabilities. Stage 2 has 71,747 parameters. The current situation can thus pick out the past situations that resemble it and read how the passenger reacted then. Two alternatives were implemented and compared: a GRU [15], whose final hidden state h (64 values) summarises the tokens in time order, with $p=\sigma(\mathrm{head}([\,W_q e\parallel h\,]))$, and a cross-attention model in which a single query built from e attends to the tokens (\texttt{xattn}). With no tokens the model falls back to the common behaviour of stage 1.
 
 \begin{lstlisting}
 P3 (kind ctx_*), on start: load manifest.json, weights.bin (float32)
 when passenger i first appears in a ride:
   T_i <- last 128 tokens of state/ctx/<phone id>.ctx
-  ctx_i <- prepare(T_i)      // gru: h_i; xattn: keys, values per layer
+  ctx_i <- prepare(T_i)  // attn: projected tokens; gru: h_i
 every 10 s, for each phone i:
   e_i <- stage1(z(x_i), m(x_i))               // summary, 32 values
-  p[i] <- stage2(e_i, ctx_i)                  // fan, ambient, dots
+  p[i] <- stage2(e_i, ctx_i)   // attn over 1+128 positions
 P4, every 10 s: labeler.record(i, eligible[dev])   // FR-04 state
 P4, on OVR / automatic on-off: labeler.event(i, dev, on, by_user)
 at RIDE_END:
@@ -714,7 +833,7 @@ at RIDE_END:
 \end{lstlisting}
 
 
-The history file of a passenger holds up to 1,024 tokens (about 140 kB), is written through a temporary file and a rename, and is ignored if it was written by a model with a different summary size. The context of a passenger is fixed during a ride, so the 10-second cycle evaluates only stage 1 and the output head for the GRU; no training runs on the vehicle. The trained weights are exported from PyTorch to a flat little-endian float32 file with a JSON manifest of tensor names and shapes.
+The history file of a passenger holds up to 1,024 tokens (about 140 kB), is written through a temporary file and a rename, and is ignored if it was written by a model with a different summary size. The context of a passenger is fixed during a ride, so its tokens are projected once at the start of the ride (1.95 ms for 128 tokens on the board). Every 10-second cycle then evaluates stage 1 and the two self-attention layers over the 129 positions, which takes 10.3 ms; with the GRU, the cycle needs only stage 1 and the output head (43~$\mu$s), which is the price paid for attention. No training runs on the vehicle. The trained weights are exported from PyTorch to a flat little-endian float32 file with a JSON manifest of tensor names and shapes.
 
 \begin{table}[!t]
 \caption{\label{tab:t10}Intervention Outputs}
@@ -981,7 +1100,8 @@ weekly, on the EC2 instance (one batch process):
     run <- gate(v, base, current[v], previous[v], rides of v)
     if run.picked != A: release(run); assign(run, device = v)
   Axis B (one common model; replaces the synthetic base):
-    continue training of the common model on L (all vehicles)
+    start GPU VM; continue training of the common
+      model on L (all vehicles); stop GPU VM
     pick thresholds on held-out vehicles (false auto-ons/h)
     export weights; parity check PC = QNX (FR-08)
     if not worse than current on held-out vehicles:
@@ -989,9 +1109,9 @@ weekly, on the EC2 instance (one batch process):
 \end{lstlisting}
 
 
-Axis B needs no batch to \emph{personalize}, since that happens on the controller. A model update is still required, however. The common model released first is the base built from synthetic rides, and it has to be replaced by a model trained on real rides once enough logs have arrived, and refreshed afterwards. This training is central and uses the logs of all vehicles, as in axis A; its result reaches the vehicles as one release assigned to all of them instead of one release per vehicle. Such an update has a cost that axis A does not have: the summaries stored in a passenger's history were produced by the encoder of the old model, so the histories have to be rebuilt for the new one. The server can recompute them from the model inputs logged in every ride (table \texttt{infer}) and deliver them with the release; this step is designed but not implemented. Until it is, histories collected under the old model cannot be relied on after an update (the controller detects only a change of the summary size) and have to be collected again.
+Axis B needs no batch to \emph{personalize}, since that happens on the controller. A model update is still required, however. The common model released first is the base built from synthetic rides, and it has to be replaced by a model trained on real rides once enough logs have arrived, and refreshed afterwards. This training is central and uses the logs of all vehicles, as in axis A; its result reaches the vehicles as one release assigned to all of them instead of one release per vehicle. Such an update has a cost that axis A does not have: the summaries stored in a passenger's history were produced by the encoder of the old model, so the histories have to be rebuilt for the new one. The server recomputes them from the model inputs logged in every ride (table \texttt{infer}), so that a new common model can be delivered together with the histories rebuilt for it; the controller itself detects only a change of the summary size.
 
-The whole batch is one process on the one instance: it trains the common model and then runs the gate of axis A vehicle by vehicle. In both axes the last step before a release is a comparison against the model in use on data that was not used for fitting, and a release is a new immutable object, so the previous model always remains available. Synthetic data do not enter the batch: they were used once, for the bases.
+The batch runs once a week: it trains the common model on the GPU virtual machine and then runs the gate of axis A vehicle by vehicle on the instance. A weekly period matches how slowly reaction data accumulate: a vehicle driven twice a day adds about 14 rides a week, close to the five new rides and ten positive events that the gate requires before it considers an update. In both axes the last step before a release is a comparison against the model in use on data that was not used for fitting, and a release is a new immutable object, so the previous model always remains available. Synthetic data do not enter the batch: they were used once, for the bases.
 
 \begin{table}[!t]
 \caption{\label{tab:t15}Persistent Data on the Controller}
@@ -1013,60 +1133,18 @@ The whole batch is one process on the one instance: it trains the common model a
 
 \end{itemize}
 
-\section{Architecture Design}
+\section{Architecture Design and Implementation}
 
-This section gives the design of the whole system: how it is divided, what each part stores, and how the parts talk to each other. Fig.~\ref{fig:arch} shows the architecture, and Section IV gives the procedures inside each part.
+This section gives the design of the whole system and its implementation: how it is divided, what each part stores, how the parts talk to each other, the data and models, how the parts were tested, and the results. Fig.~\ref{fig:arch} shows the architecture, and Section IV gives the procedures inside each part.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics{report_figs/fig3.pdf}
-\caption{\label{fig:arch}System architecture. The vehicle and the training side meet only at the hub (Amazon S3): ride logs go up and model releases come down, both started by the vehicle between rides. Synthetic rides enter only once, to build the base models that the two axes (few-shot, in-context) then personalize; they are generated by the simulator from specifications produced with the Claude API, which the system calls as an external service. The phone and the HUD web display reach the controller through the BLE bridge (ESP32-S3), which is not drawn.}
+\includegraphics[width=\textwidth]{report_figs/system_architecture_1209.png}
+\caption{\label{fig:arch}System architecture. In the vehicle, the IMU is read over I$^2$C by the QNX controller on the Raspberry Pi 4, which runs feature engineering, inference, device control, and the SQLite ride log; the passenger's phone and the HUD (Kotlin, Jetpack Compose) are connected over Bluetooth LE. On the AWS hub, the vehicle uploads ride logs in batches to S3 and polls S3 for models; on the EC2 instance, FastAPI loads the logs into training, where the in-context model (feature encoder and context model, PyTorch on a Nebius B300 GPU) and the few-shot model (LightGBM and the gate) are trained and their releases uploaded to S3. Offline, the Python simulator generates the synthetic data of the base models from the specification produced with the Claude API.}
 \end{figure*}
 
-\subsection{Overview and Design Principles}
-
-The system has four areas. The \emph{vehicle} holds the IMU, the QNX controller on the Raspberry Pi 4, and the ESP32-S3 BLE bridge. The \emph{passenger devices} are the Android application and the HUD web display. The \emph{hub} is one S3 bucket. The \emph{training side} is one EC2 instance that runs the log API (FastAPI) and, as a single process, the batch that learns from the logs; synthetic rides are generated offline and enter the training side as files. Five principles shaped the design.
-
-\begin{enumerate}
-\item \textbf{The vehicle is complete without a network.} Sensing,  inference, decisions, device control, and logging run on  the controller. The network is used only between rides  and only by a separate low-priority agent.
-\item \textbf{The hub is the only meeting point.} Vehicles never call  the training code and the training side never reaches into  a vehicle. Both sides read and write objects in S3, so  neither needs the other to be running.
-\item \textbf{Objects are immutable.} A ride file and a release are  written once and never changed; an assignment file is  the only object that is overwritten. Retries and repeated  runs therefore give the same result.
-\item \textbf{A model travels with its thresholds.} A release contains  the model, its thresholds, and the policy file, and the  vehicle switches all of them together.
-\item \textbf{One output contract.} Every model kind reports either  five risk levels or three device probabilities with a  subtype (FR-03), so models of different kinds can be  released to the same controller without changing the  policy.
-\end{enumerate}
-
-\subsection{Vehicle Subsystem}
-
-The controller software is seven QNX processes and one agent (Table~\ref{tab:t11}). The control path P1$\rightarrow$P2$\rightarrow$P3$\rightarrow$P4$\rightarrow$P5$\rightarrow$P6 uses synchronous QNX message passing with priorities that fall along the path (40, 30, 20, 15, 14, 12), so a later stage can never delay sampling. P7 (priority 11 and 9) and P8 run below all of them. The controller keeps three fixed folders, summarised in Table~\ref{tab:t15}; they are separated by who writes them, so that a model installation can never overwrite passenger state and a restart never loses it.
-
-\begin{table}[!t]
-\caption{\label{tab:t16}Layout of the Hub Bucket}
-\centering
-\includegraphics{report_figs/tab16.pdf}
-\end{table}
-
-\subsection{Hub}
-
-The hub is a single versioned and encrypted S3 bucket (Table~\ref{tab:t16}). A vehicle holds no AWS credentials. To upload, it asks the API for a presigned URL and sends the file straight to S3 (FR-09). To download, it reads the release prefix over HTTPS without credentials: a release contains model weights and thresholds but no personal data, and the vehicle checks every file against the checksum list before using it (FR-10). Keeping the assignment as a file in S3, rather than as an API answer, means that a vehicle can still fetch its model while the EC2 instance is stopped.
-
-\emph{Cost and response time.} Object storage is acceptable as the meeting point on both counts because of how the vehicle uses it. A ride is uploaded as one file after it has ended, so a vehicle issues one \texttt{PUT} per ride and not one request per sample or per cycle (the server adds a handful of requests per ride to verify, move, and index the file). S3 charges per request and per stored gigabyte and does not charge for inbound data [18]. With the figures of Section III (10 MB per driving hour; two hours and two rides a day), one vehicle adds about 0.6 GB and 60 uploads a month, and its polling adds a few hundred reads of a small assignment file. At list prices (S3 Standard in the Sydney region about 0.025 USD per GB-month; requests in the order of 0.005 USD per 1,000 uploads and 0.0004 USD per 1,000 reads, the US East prices, from which regional prices differ slightly), this is about 0.02 USD per vehicle in the first month, almost all of it storage; it grows with the stored volume to about 0.2 USD a month after a year of rides, before the move to infrequent-access storage (Table~\ref{tab:t16}). Sending every 10-second record as its own object would need 360 times as many upload requests for the same bytes. The releases built so far are about 1 MB or less, far inside the 100 GB of outbound data that are free each month. Response time is not on any critical path: the control loop never waits for the network (NFR-01), and uploads and polling run between rides with a period of 15 minutes, against a typical S3 latency of 100 to 200 ms for small objects and a supported rate of at least 3,500 write requests per second per prefix [19]. The upload time of a ride file is therefore set by the vehicle's own link, not by the hub. These figures are list prices and published service figures; the single AWS run of Section VI moved one ride and did not measure them.
-
-\subsection{Interactions}
-
-\emph{Log upload.} (1) P7 closes the ride file. (2) P8 sends the ride ID, checksum, and size to \texttt{POST /api/uploads}. (3) The API answers with a presigned S3 URL, or says that the ride already exists. (4) P8 sends the file to S3 with \texttt{PUT}. (5) P8 calls \texttt{/complete}; the API reads the object, verifies it, moves it to \texttt{rides/}, and adds it to the Parquet index. (6) P8 marks the file as uploaded.
-
-\emph{Model release.} (1) The batch writes a new model run. (2) \texttt{publish} stores it as \texttt{releases/<id>/}. (3) \texttt{assign} points a device, or all devices, to that ID. (4) At its next round, P8 reads its assignment, downloads the files it lacks, and verifies them. (5) If no ride is open it switches \texttt{CURRENT}; otherwise it waits. (6) At the next start, P3, P4, and P7 load the release.
-
-\subsection{Learning Subsystem}
-
-The training side works in two phases. In the first, done once, the two base models of FR-03 are built from synthetic rides; this is the only use of synthetic data. In the second, repeated for as long as vehicles drive, uploaded ride logs personalize the base along the two axes of FR-05. Both axes train centrally, in the one batch process on the instance: axis A produces a model per vehicle, and axis B replaces the synthetic base by a common model trained on real rides (FR-11); only the personal part differs, a per-vehicle release in A and a history kept in the vehicle in B. Synthetic rides are produced offline by the Python simulator, and synthetic data generation is connected to the Claude API. The descriptions of persons, vehicles, driving situations, and reaction habits that the simulator samples from are generated with Claude, and a calibration tool (\texttt{ml/synth}) calls the Claude Messages API (model \texttt{claude-opus-5-5}, structured output through a Pydantic schema) with summary statistics of real and simulated drives and receives candidate changes to the simulator configuration. The tool applies a candidate only within fixed bounds, generates a small dataset with it, and adopts it only if it lowers the Kolmogorov--Smirnov distance to the real distributions. Only aggregate statistics (quantiles, KS values, ratios) are sent; ride rows, device IDs, and personal MSSQ or MISC values are rejected by a check before the request (NFR-03). The reaction world used here has 400 persons with 20 rides each for the bases. Since real reaction logs are not yet available in number, the evaluation in Section VI also needs simulated vehicles to stand in for them: a fleet of 20 vehicles with 48 trips each (80 persons, 2,681 person-rides, 357,276 rows), generated separately from the persons of the bases. Uploaded ride logs are converted to Parquet tables partitioned by device and date and are read in place with DuckDB, so the API and the batch share one copy of the data and no database server is needed on the instance. Both axes end in the same release format; which one a vehicle uses is decided only by its assignment.
-
-\subsection{Directory Organization and Modules}
-
-The repository is organised by module rather than by language, so that every box of Fig.~\ref{fig:arch} has one place in the tree. Table~\ref{tab:t18} lists the directories with their main source files and the module of Fig.~\ref{fig:arch} that each implements, and Table~\ref{tab:modules} describes each module: its purpose and function, the location of its source code, its main classes, and what it takes from outside the project and why. All modules share one contract in \texttt{protocol/\allowbreak }: the message schema, the BLE identifiers, the feature order, and the ride-file schema are written there once, and \texttt{gen\_cpp.py} generates the C++ header (\texttt{protocol\_gen.hpp}) from them, so that the controller, the applications, and the training code cannot drift apart.
-
 \begin{table*}[!t]
-\caption{\label{tab:t18}Directory Organization (Branch \texttt{feat/\allowbreak cloud-b})}
+\caption{\label{tab:t18}Directory Organization}
 \centering
 \scriptsize
 \setlength{\tabcolsep}{2.8pt}
@@ -1141,7 +1219,7 @@ Log API (EC2) & Issues presigned upload URLs, verifies and indexes ride files, q
 \hline
 Few-shot model and gate & Trains the LightGBM base and, per vehicle, five candidates; the gate keeps a candidate only if it passes on the vehicle's latest rides (FR-05, FR-11) & \texttt{ml/\allowbreak train/\allowbreak train.py}, \texttt{ml/\allowbreak personal/\allowbreak gate.py} & Functions \texttt{train\_base}, \texttt{boost}, \texttt{refit}, \texttt{gate} & LightGBM 4.6.0 (Python), the same library as on the board\\
 \hline
-In-context model & Feature encoder (FT-Transformer or MLP) and context model (attention or GRU); export to a flat file for the C++ evaluator (FR-05, FR-11) & \texttt{ml/\allowbreak experiments/\allowbreak v6/\allowbreak  context6.py}, \texttt{v7/\allowbreak context7.py}, \texttt{v6/\allowbreak export\_ctx.py} & \texttt{Ctx}, \texttt{TokIndex}, \texttt{FT} & PyTorch for training; the FT-Transformer follows [14]\\
+In-context model & Feature encoder (FT-Transformer or MLP) and context model (attention or GRU); export to a flat file for the C++ evaluator (FR-05, FR-11) & \texttt{ml/\allowbreak experiments/\allowbreak v6/\allowbreak  context6.py}, \texttt{v7/\allowbreak context7.py}, \texttt{v6/\allowbreak common6.py}, \texttt{v6/\allowbreak export\_ctx.py} & \texttt{Ctx}, \texttt{TokIndex}, \texttt{FT} & PyTorch for training; the FT-Transformer follows [14]\\
 \hline
 Release and simulator & Builds, publishes, and assigns releases (FR-10); generates synthetic rides for the base (FR-03) & \texttt{ml/\allowbreak release.py}, \texttt{runs.py}; \texttt{ml/\allowbreak simulator/\allowbreak sim.py} & Commands \texttt{build}, \texttt{publish}, \texttt{assign} & boto3 for S3; simulator parameters in \texttt{sim\_config.json}\\
 \hline
@@ -1150,29 +1228,251 @@ Cloud hub & S3 bucket, EC2 instance, roles and policies, created and removed wit
 \end{tabular}
 \end{table*}
 
-\subsection{Design Decisions}
+\subsection{Overview and Design Principles}
 
-Table~\ref{tab:t17} lists the main alternatives that were considered and the reason for each choice. The comparison of the two personalization methods and of the context models is supported by the results in Section VI.
+The system has four areas. The \emph{vehicle} holds the IMU, the QNX controller on the Raspberry Pi 4, and the ESP32-S3 BLE bridge. The \emph{passenger devices} are the Android application and the HUD web display. The \emph{hub} is one S3 bucket. The \emph{training side} is one EC2 instance that runs the log API (FastAPI) and, as a single process, the batch that learns from the logs; synthetic rides are generated offline and enter the training side as files. Five principles shaped the design.
 
-\section{Implementation}
+\begin{enumerate}
+\item \textbf{The vehicle is complete without a network.} Sensing,  inference, decisions, device control, and logging run on  the controller. The network is used only between rides  and only by a separate low-priority agent.
+\item \textbf{The hub is the only meeting point.} Vehicles never call  the training code and the training side never reaches into  a vehicle. Both sides read and write objects in S3, so  neither needs the other to be running.
+\item \textbf{Objects are immutable.} A ride file and a release are  written once and never changed; an assignment file is  the only object that is overwritten. Retries and repeated  runs therefore give the same result.
+\item \textbf{A model travels with its thresholds.} A release contains  the model, its thresholds, and the policy file, and the  vehicle switches all of them together.
+\item \textbf{One output contract.} Every model kind reports either  five risk levels or three device probabilities with a  subtype (FR-03), so models of different kinds can be  released to the same controller without changing the  policy.
+\end{enumerate}
 
-This section reports what has been built, how it was tested, the results obtained so far, and the use cases the implementation supports. Every statement refers to the public repository at the commit named below; where a part has been verified only on a development PC, this is stated. The training side is implemented in its smallest form: one EC2 instance on which a single training process runs at a time. That process trains the common model; the per-vehicle gate runs of the few-shot axis are executed by the same process, one vehicle after another, and there is no training cluster, job queue, or GPU node; the batch is still started by hand (Table~\ref{tab:t19}).
+\subsection{Vehicle Subsystem}
+
+The controller software is seven QNX processes and one agent (Table~\ref{tab:t11}). The controller keeps three fixed folders, summarised in Table~\ref{tab:t15}; they are separated by who writes them, so that a model installation can never overwrite passenger state and a restart never loses it.
+
+\subsubsection{Real-time design on QNX}
+The design uses four properties of QNX OS 8.
+
+\begin{itemize}
+\item \textbf{Processes, not threads.} Every stage is its own process with its own address space, so a crash in the communication process or a slow model cannot corrupt the sampling process. The processes find each other by name (\texttt{name\_attach} and \texttt{name\_open}); each process attaches its name only after it has connected to the next stage, so a visible name means that the stage is ready, and the first sample of a ride cannot be lost while a later stage is still loading its model.
+\item \textbf{Synchronous message passing with fixed priorities.} The control path P1$\rightarrow$P2$\rightarrow$P3$\rightarrow$P4$\rightarrow$P5$\rightarrow$P6 uses \texttt{MsgSend}, \texttt{MsgReceive}, and \texttt{MsgReply}. Priorities fall along the path (40, 30, 20, 15, 14, 12); P7 runs at 11 and 9, and P8 is a shell script started with \texttt{nice}. A receiver copies a message and replies before it processes it, so P1 never waits for the feature computation or the model. While a server handles a message, QNX runs it at the priority of the client that sent it (priority inheritance); this is why \texttt{pidin} shows P2--P4 at P1's priority 40 during a send, and why a low-priority stage cannot hold up a higher one through a message.
+\item \textbf{Absolute-time sampling.} P1 sleeps with \texttt{clock\_nanosleep} on \texttt{CLOCK\_MONOTONIC} to an absolute deadline every 10 ms rather than for 10 ms after it wakes, so the period does not drift. QNX rounds timers up to its 1 ms tick, so P1 always wakes about 1 ms late (median 953~$\mu$s); because the delay is constant, the sample interval stays 10 ms.
+\item \textbf{Lock-free shared memory for logging.} Raw samples reach the logger through a single-producer, single-consumer ring in shared memory (\texttt{shm\_open} and \texttt{mmap}), so P1 never blocks on the SD card; every other process sends its log records with a 2 ms timeout and only counts a failure.
+\end{itemize}
+
+Table~\ref{tab:board} gives the measurements on the Raspberry Pi. In a 31-minute ride replayed in real time, P1 sent and P2 received all 186,518 samples, and the work of one 10-second cycle, from the feature vector to the policy decision, took at most 2.03 ms. With the live IMU the sample interval averaged 9,999.5~$\mu$s with a standard deviation of 2.0~$\mu$s, and no interval exceeded 11 ms.
+
+\begin{table}[!t]
+\caption{\label{tab:board}Measurements on the Raspberry Pi 4 (QNX OS 8.0)}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{70pt}|>{\raggedright\arraybackslash}p{90pt}|>{\raggedright\arraybackslash}p{50pt}|}
+\hline
+\textbf{Item} & \textbf{Measured} & \textbf{Criterion}\\
+\hline
+\multicolumn{3}{|l|}{\textit{Real-time pipeline (31-min ride replayed in real time; first row: live IMU)}}\\
+\hline
+100 Hz sampling (live IMU) & Mean interval 9,999.5 $\mu$s, SD 2.0 $\mu$s; none over 11 ms & 10 ms period\\
+\hline
+Sample loss, P1$\rightarrow$P2 & 0 of 186,518 & No loss\\
+\hline
+P1 wake-up lateness & Median 953 $\mu$s, max 993 $\mu$s (1 ms tick) & Constant\\
+\hline
+10 s cycle, P2 vector $\rightarrow$ P4 decision & Median 0.57 ms, max 2.03 ms; with BLE link 0.50 / 0.88 ms & Within 10 s\\
+\hline
+P2 processing of one sample, max & 2.5 ms (including the 10 s feature computation) & $<$10 ms\\
+\hline
+Motion messages P2$\rightarrow$P6 (10 Hz) & 18,651 sent, 0 failed & 0 failures\\
+\hline
+\multicolumn{3}{|l|}{\textit{Main model: FT-Transformer + self-attention (run v032)}}\\
+\hline
+Load & 3.6 ms & $<$1 s\\
+\hline
+One cycle, one passenger, 128 tokens & Median 10.3 ms, max 10.4 ms & Within 10 s\\
+\hline
+Ride start (prepare 128 tokens) & 1.95 ms & --\\
+\hline
+Difference from PyTorch (0, 5, 128 tokens) & Max $1.19\times10^{-7}$ (summary e: $7.2\times10^{-7}$) & $<10^{-5}$\\
+\hline
+Three 12-min rides through P1--P4 & No sample or cycle lost; inference max 40.6 ms & Within 10 s\\
+\hline
+\multicolumn{3}{|l|}{\textit{LightGBM runtime: five classifiers of the zero-shot model (run v007)}}\\
+\hline
+Load & 95 ms (224, 102, 100, 100, 100 trees) & $<$1 s\\
+\hline
+One cycle, 9 phones (9 rows $\times$ 5 models) & Median 0.85 ms, max 0.90 ms & $<$10 ms\\
+\hline
+Memory (code, data, stack) & About 12.6 MB & $<$200 MB\\
+\hline
+Difference from Python (4,202 rows) & Max $2.2\times10^{-16}$; tier decisions 100\% equal & $<10^{-6}$, 100\%\\
+\hline
+\multicolumn{3}{|l|}{\textit{Alternative in-context models (one cycle; ride start; max difference)}}\\
+\hline
+MLP + GRU & 43 $\mu$s; 4.8 ms; $1.8\times10^{-7}$ & --\\
+\hline
+MLP + cross-attention & 0.18 ms; 2.5 ms & --\\
+\hline
+MLP + self-attention & 9.1 ms; 2.0 ms & --\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\caption{\label{tab:t16}Layout of the Hub Bucket}
+\centering
+\includegraphics{report_figs/tab16.pdf}
+\end{table}
+
+\begin{table*}[!t]
+\caption{\label{tab:data}Datasets: Size, Use, and Split into Training, Validation, and Test Data}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{78pt}|>{\raggedright\arraybackslash}p{120pt}|>{\raggedright\arraybackslash}p{78pt}|>{\raggedright\arraybackslash}p{82pt}|>{\raggedright\arraybackslash}p{132pt}|}
+\hline
+\textbf{Dataset} & \textbf{Content} & \textbf{Size} & \textbf{Used for} & \textbf{Training / validation / test}\\
+\hline
+Synthetic MISC world (runs v017, v022) & Simulated rides with MISC labels from the Oman model; group dropout for missing signals & 120 persons; 480 routes $\times$ 4 passengers = 1,920 rides; 286,788 rows (v017), 288,320 rows (v022) & Zero-shot risk model (\texttt{misc5}); pre-training of the FT encoder & Person-level 5-fold cross-validation; thresholds on 18 held-out persons (15\%)\\
+\hline
+Synthetic reaction world, base (run v028) & Simulated persons with habits who turn devices on and off; habit spread ``medium'' & 400 persons $\times$ 20 rides; 1,209,511 rows; 46,505 history tokens & Bases of the in-context model and of \texttt{gbm3} (600,000 sampled rows, 300 trees) & 340 persons for training, 60 persons for validation (early stopping, seed choice)\\
+\hline
+Synthetic fleet (run v028) & Vehicles with their own passengers, generated apart from the base persons & 20 vehicles $\times$ 48 trips; 80 persons; 2,681 person-rides; 357,276 rows & Evaluation of personalization & Trips 1--24 give history or per-vehicle training; trips 25--48 are scored (157,817 rows)\\
+\hline
+TU Delft motion sickness dataset [7] & 17 participants, fore-aft motion at 4 amplitudes, rest and re-exposure; MISC every 30 s; MSSQ & 68 sessions; 19,494 rows; real labels, inputs reconstructed by a virtual 50 km/h drive & Validation of the risk model; gate study; FT vs.\ LightGBM & Person-level 5-fold; for the gate, 50 random splits into 5 test, 4 validation, and 8 arriving persons\\
+\hline
+BATON-Sample [24], comma2k19 [23] & Real drives with acceleration, no sickness labels & 15 motion features compared & Calibration of the simulator & Not used for training; mean KS 0.38 $\rightarrow$ 0.14\\
+\hline
+Board replay rides & Recorded and synthetic trips replayed on the Raspberry Pi & 31-min ride: 186,518 samples; three 12-min rides: 72,000 samples each & Timing and loss checks on QNX & --\\
+\hline
+\end{tabular}
+\end{table*}
 
 \begin{table*}[!t]
 \caption{\label{tab:t17}Design Decisions}
 \centering
-\includegraphics{report_figs/tab17.pdf}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{62pt}|>{\raggedright\arraybackslash}p{128pt}|>{\raggedright\arraybackslash}p{298pt}|}
+\hline
+\textbf{Decision} & \textbf{Alternatives} & \textbf{Choice and reason}\\
+\hline
+Path between vehicle and cloud & (a) every transfer through the API server; (b) files directly to and from S3 & (b). Upload and download volume does not load the single instance, and models stay available when the instance is stopped. Verification moves after the upload; the presigned URL fixes key, size, and checksum, and failed files go to \texttt{quarantine/}.\\
+\hline
+How a vehicle learns of a new model & (a) push from the server over SSH; (b) a message broker; (c) polling an assignment file & (c). The vehicle starts every connection, so it needs no open port and works behind a mobile network; a weekly update does not need immediate delivery, and no broker has to be operated.\\
+\hline
+Sync agent & (a) a C++ process with an HTTP/TLS client built for QNX; (b) a shell script with \texttt{curl} & (b). The same script runs on QNX and on the development PCs, where it is tested against a real HTTP server, and it stays outside the real-time processes.\\
+\hline
+Index of ride logs & (a) PostgreSQL; (b) Parquet files read by DuckDB & (b). The ride files are the source of truth and the index can be rebuilt from them at any time; the batch reads the same tables as the API; one instance needs no database service.\\
+\hline
+Prediction target & (a) MISC level only; (b) passenger reactions per device & (b). MISC needs self-reports, which rides rarely have, whereas every ride logs reactions, so a reaction predictor can keep learning after deployment. The MISC form is kept as the zero-shot kind and to check the motion features against real people (TU Delft).\\
+\hline
+Role of synthetic data & (a) train everything on synthetic data; (b) synthetic data for the base only & (b). Simulated habits are the team's assumptions; they are good enough for a starting point and are corrected by real reactions afterwards.\\
+\hline
+Where to personalize & (A) few-shot: a per-vehicle model updated from its own rides and gated; (B) in-context: one model that reads the passenger's history on the controller & Both are released behind one output. A reuses the LightGBM runtime and keeps each model small, but needs tens of rides, a batch per vehicle, and a gate, because an update can be worse than the model it replaces. B needs no per-vehicle training and adapts from the first few rides, but adds a second model stage and its own C++ evaluator. B is the main model.\\
+\hline
+Encoder of B & (a) MLP with presence flags; (b) FT-Transformer & (b). Same accuracy within the seed range; a learned token for each missing feature instead of a zero; degrades gracefully when a signal group is missing (TU Delft, 0.789 $\rightarrow$ 0.779 PR-AUC without speed).\\
+\hline
+Context model of B & GRU; self-attention; cross-attention & Self-attention. The four combinations in Table~\ref{tab:t22} are within 0.011 of each other; attention reads similar past situations directly, and its cost of 10.3 ms per cycle on the Raspberry Pi is 0.1\% of the period. GRU and cross-attention are kept as alternatives (43~$\mu$s and 0.18 ms).\\
+\hline
+Update period & (a) after every ride; (b) daily; (c) weekly & (c). A vehicle adds about 14 rides a week, close to the minimum the gate needs; a weekly GPU session keeps the training cost low.\\
+\hline
+\end{tabular}
 \end{table*}
+
+\subsection{Hub}
+
+The hub is a single versioned and encrypted S3 bucket (Table~\ref{tab:t16}). A vehicle holds no AWS credentials. To upload, it asks the API for a presigned URL and sends the file straight to S3 (FR-09). To download, it reads the release prefix over HTTPS without credentials: a release contains model weights and thresholds but no personal data, and the vehicle checks every file against the checksum list before using it (FR-10). Keeping the assignment as a file in S3, rather than as an API answer, means that a vehicle can still fetch its model while the EC2 instance is stopped.
+
+\emph{Cost and response time.} Object storage is acceptable as the meeting point on both counts because of how the vehicle uses it. A ride is uploaded as one file after it has ended, so a vehicle issues one \texttt{PUT} per ride and not one request per sample or per cycle (the server adds a handful of requests per ride to verify, move, and index the file). S3 charges per request and per stored gigabyte and does not charge for inbound data [18]. With the figures of Section III (10 MB per driving hour; two hours and two rides a day), one vehicle adds about 0.6 GB and 60 uploads a month, and its polling adds a few hundred reads of a small assignment file. At list prices (S3 Standard in the Sydney region about 0.025 USD per GB-month; requests in the order of 0.005 USD per 1,000 uploads and 0.0004 USD per 1,000 reads, the US East prices, from which regional prices differ slightly), this is about 0.02 USD per vehicle in the first month, almost all of it storage; it grows with the stored volume to about 0.2 USD a month after a year of rides, before the move to infrequent-access storage (Table~\ref{tab:t16}). Sending every 10-second record as its own object would need 360 times as many upload requests for the same bytes. The releases built so far are about 1 MB or less, far inside the 100 GB of outbound data that are free each month. Response time is not on any critical path: the control loop never waits for the network (NFR-01), and uploads and polling run between rides with a period of 15 minutes, against a typical S3 latency of 100 to 200 ms for small objects and a supported rate of at least 3,500 write requests per second per prefix [19]. The upload time of a ride file is therefore set by the vehicle's own link, not by the hub. These figures are list prices and published service figures; the single AWS run of Section~\ref{sec:test} moved one ride and did not measure them.
+
+\begin{table*}[!t]
+\caption{\label{tab:t19}Implementation Status}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{120pt}|>{\raggedright\arraybackslash}p{90pt}|>{\raggedright\arraybackslash}p{278pt}|}
+\hline
+\textbf{Part} & \textbf{Where} & \textbf{Verification}\\
+\hline
+Acquisition, features, policy, device manager, communication (P1, P2, P4--P6) & \texttt{controller/\allowbreak qnx}, \texttt{common} & Run on the Raspberry Pi under QNX, in replay and with the live IMU, with the phone and the HUD connected through the bridge (Table~\ref{tab:board})\\
+\hline
+Logger (P7) and ride file & \texttt{p7\_logger.cpp}, \texttt{ride\_log.cpp} & Run on the Raspberry Pi during replay and test drives; logger killed or suspended without loss in the process simulations\\
+\hline
+In-context model, main (\texttt{ctx\_attn}, FT encoder) & \texttt{ctx\_model.cpp}, \texttt{ctx\_history.cpp}, \texttt{ctx\_label.cpp} & Outputs equal to PyTorch on the Raspberry Pi within $1.2\times10^{-7}$; timing; three replayed rides through P1--P4 with history written between rides. Alternatives (\texttt{ctx\_gru}, \texttt{ctx\_xattn}, MLP encoder) checked the same way\\
+\hline
+Few-shot model (\texttt{gbm3}) & \texttt{gbm3.cpp}; \texttt{ml/\allowbreak personal/\allowbreak gate.py} & Probabilities equal to Python within $10^{-12}$; a simulated ride through P3 and P4; the same LightGBM runtime as the zero-shot model. Gate: unit tests of the acceptance rules and two successive runs on a synthetic vehicle\\
+\hline
+Zero-shot model (\texttt{misc5}) & \texttt{inference.cpp} & Outputs equal to Python on the Raspberry Pi ($2.2\times10^{-16}$); load, cycle, and memory measured\\
+\hline
+Reaction labels & \texttt{ctx\_label.cpp}, \texttt{server/\allowbreak reaction\_labels.py} & The C++ labeler and the Python builder give the same events on the same ride\\
+\hline
+Log API, upload by presigned URL, Parquet index & \texttt{server/} & Against a folder store and an S3-compatible store; end to end on AWS\\
+\hline
+Release, publish, assign; sync agent (P8) & \texttt{ml/\allowbreak release.py}; \texttt{controller/\allowbreak bringup/\allowbreak sync.sh}, \texttt{deploy.sh} & Against real HTTP servers; end to end on AWS, with a folder laid out as a vehicle\\
+\hline
+AWS environment & \texttt{infra/\allowbreak aws} & Created with Terraform, used for an end-to-end run, and destroyed (3 December 2026)\\
+\hline
+Weekly batch & \texttt{ml/\allowbreak personal}, \texttt{ml/\allowbreak experiments}, \texttt{server/} & Each step of FR-11 run on its own: labels, gate per vehicle, GPU training of the common model, export and parity, release\\
+\hline
+\end{tabular}
+\end{table*}
+
+\subsection{Interactions}
+
+\emph{Log upload.} (1) P7 closes the ride file. (2) P8 sends the ride ID, checksum, and size to \texttt{POST /api/uploads}. (3) The API answers with a presigned S3 URL, or says that the ride already exists. (4) P8 sends the file to S3 with \texttt{PUT}. (5) P8 calls \texttt{/complete}; the API reads the object, verifies it, moves it to \texttt{rides/}, and adds it to the Parquet index. (6) P8 marks the file as uploaded.
+
+\emph{Model release.} (1) The batch writes a new model run. (2) \texttt{publish} stores it as \texttt{releases/<id>/}. (3) \texttt{assign} points a device, or all devices, to that ID. (4) At its next round, P8 reads its assignment, downloads the files it lacks, and verifies them. (5) If no ride is open it switches \texttt{CURRENT}; otherwise it waits. (6) At the next start, P3, P4, and P7 load the release.
+
+\subsection{Learning Subsystem}\label{sec:learn}
+
+The training side works in two phases. In the first, done once, the base models are built from synthetic rides; this is the only use of synthetic data. In the second, repeated every week for as long as vehicles drive, uploaded ride logs personalize the base along the two axes of FR-05. Both axes train centrally: axis A produces a model per vehicle on the instance, and axis B replaces the synthetic base by a common model trained on real rides on a GPU virtual machine (FR-11); only the personal part differs, a per-vehicle release in A and a history kept in the vehicle in B. Uploaded ride logs are converted to Parquet tables partitioned by device and date and are read in place with DuckDB, so the API and the batch share one copy of the data and no database server is needed on the instance. All model kinds end in the same release format; which one a vehicle uses is decided only by its assignment.
+
+\emph{Synthetic data and the Claude API.} Synthetic rides are produced offline by the Python simulator. The descriptions of persons, vehicles, driving situations, and reaction habits that the simulator samples from were written with the Claude Messages API (model \texttt{claude-opus-5-5}, structured output through a Pydantic schema) and fixed in the simulator configuration. The API returns the distributions, not the individuals: susceptibility and MSSQ ranges, habit strengths, phone-use patterns, vehicle types, and situation mixes fit in a few kilobytes of JSON, a few thousand output tokens and far below the 128K-token output limit of the model. The simulator then samples the 400 base persons, the 20 fleet vehicles and their 80 persons from this specification with a fixed seed, so a world can be regenerated exactly and its size does not depend on the API. A calibration tool sends the API summary statistics of real and simulated drives and receives candidate changes to the simulator configuration; it applies a candidate only within fixed bounds, generates a small dataset with it, and adopts it only if it lowers the Kolmogorov--Smirnov distance to the real distributions. Only aggregate statistics (quantiles, KS values, ratios) are sent; ride rows, device IDs, and personal MSSQ or MISC values are rejected by a check before the request (NFR-03).
+
+\subsection{Datasets}\label{sec:data}
+
+Table~\ref{tab:data} lists the datasets with their sizes and with the split into training, validation, and test data. One row of every dataset is one passenger in one 10-second cycle, with the 52 slots of the feature list. All splits are by person (and, for the fleet, by vehicle), so no passenger of a validation or test set contributes a row to training.
+
+
+
+\emph{Why synthetic data, and what they can show.} No public dataset records when passengers would have turned an intervention on, so the reaction labels exist only in the simulator until vehicles upload logs. The habits of the simulated passengers were specified by the team with Claude; they are assumptions, not measurements. The synthetic results therefore show that each mechanism works and how the designs compare, but not real-world accuracy, and the TU Delft data are the only real labels. Even there, only the fore-aft acceleration was measured; the other sensor features are reconstructed by a virtual drive, so the TU Delft results check the link from motion to sickness rather than the full feature set.
+
+\subsection{Models}\label{sec:models}
+
+Table~\ref{tab:models} summarises the three released model kinds. The main model is the in-context model with an FT-Transformer encoder and a self-attention context model. It was chosen over the cheaper MLP and GRU combination for three reasons. First, its accuracy on held-out vehicles is within the seed-to-seed range of the best combination (0.879 against 0.882), so it costs no accuracy. Second, its encoder treats a missing signal as a learned token rather than as zero, which matters because vehicles provide different sets of signals; on the TU Delft data it lost only 0.010 PR-AUC when the speed group was removed at test time. Third, attention lets the current situation select similar past situations from a long history, and in the GPU comparison an attention context model gained up to 0.022 over the GRU in the simulated worlds where a passenger's reactions change with the situation from ride to ride (Fig.~\ref{fig:xgru}). Its cost, 10.3 ms per cycle against 43~$\mu$s for the GRU, uses about 0.1\% of the 10-second period.
+
+\begin{table}[!t]
+\caption{\label{tab:models}Released Models}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{44pt}|>{\raggedright\arraybackslash}p{100pt}|>{\raggedright\arraybackslash}p{68pt}|}
+\hline
+\textbf{Model} & \textbf{Structure} & \textbf{Training}\\
+\hline
+In-context (main), \texttt{ctx\_attn}, run v032 & Stage 1: FT-Transformer, 32-dim tokens, 2 layers, 4 heads, FF 64, missing token, class token. Token: $e$ (32) + device one-hot (3) + reaction (1) = 36. Stage 2: self-attention over 1 + 128 positions, 64-dim, 2 layers, 4 heads, FF 128, type embedding, readout at the current situation, linear $64\rightarrow3$, sigmoid; 71,747 parameters & Reaction world v028; 10,000 steps, early stop at 8,000; 2 seeds, chosen by validation ROC 0.875; 2.9 min on one B300\\
+\hline
+Few-shot, \texttt{gbm3}, base run v034 & One LightGBM booster, 49 features + device index, monotone constraints on 7 features; per-vehicle candidates A--E and the gate & 600,000 rows of v028, 300 trees; held-out ROC 0.718 / 0.688 / 0.657\\
+\hline
+Zero-shot, \texttt{misc5}, run v018 & Five LightGBM classifiers of $P(\mathrm{MISC}\geq k)$, $k=2..6$, made monotone in $k$ & Synthetic MISC world v017 with group dropout\\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Directory Organization and Modules}
+
+The repository is organised by module rather than by language, so that every box of Fig.~\ref{fig:arch} has one place in the tree. Table~\ref{tab:t18} lists the directories with their main source files and the module of Fig.~\ref{fig:arch} that each implements, and Table~\ref{tab:modules} describes each module: its purpose and function, the location of its source code, its main classes, and what it takes from outside the project and why. All modules share one contract in \texttt{protocol/\allowbreak }: the message schema, the BLE identifiers, the feature order, and the ride-file schema are written there once, and \texttt{gen\_cpp.py} generates the C++ header (\texttt{protocol\_gen.hpp}) from them, so that the controller, the applications, and the training code cannot drift apart.
+
+
+
+
+
+\subsection{Design Decisions}
+
+Table~\ref{tab:t17} lists the main alternatives that were considered and the reason for each choice. The comparison of the personalization methods and of the context models is supported by the results in Section~\ref{sec:eval}.
+
+
 
 \subsection{Source Code}
 
-The source code is kept in one Git repository, \url{https://github.com/sunheeday/MerMaid}. The state described here is branch \texttt{feat/cloud-b} at commit \texttt{1b76b74} (3 December 2026), which is 17 commits ahead of \texttt{main} and is to be merged after review. Table~\ref{tab:t18} in Section V lists its directories and files, and Table~\ref{tab:modules} describes the modules. The folder \texttt{protocol/} is the single contract shared by all of them: the message schema, the BLE identifiers, the feature list, and the ride-file schema are defined there once, and a generator turns them into a C++ header for the controller.
+The source code is kept in one Git repository, \url{https://github.com/sunheeday/MerMaid}. Table~\ref{tab:t18} lists its directories and files, and Table~\ref{tab:modules} describes the modules. The folder \texttt{protocol/} is the single contract shared by all of them: the message schema, the BLE identifiers, the feature list, and the ride-file schema are defined there once, and a generator turns them into a C++ header for the controller.
 
-\begin{table*}[!t]
-\caption{\label{tab:t19}Implementation Status (commit \texttt{1b76b74})}
-\centering
-\includegraphics{report_figs/tab19.pdf}
-\end{table*}
+
 
 \subsection{Implementation Status}
 
@@ -1197,60 +1497,293 @@ Server (76 tests) & Upload answers (new, exists, conflict, invalid), presigned U
 ML (58 tests) & Oman model and filter against references, C++ and Python features, training, policy replay against C++, calibration, gate rules and C++ parity, release rules & 54 pass, 4 skipped$^{\dagger}$\\
 \hline
 \end{tabular}
-\par\vspace{1pt}\raggedright $^{*}$One timing-sensitive simulation (\texttt{log\_rf\_sim}), written on macOS, failed in the Linux container and is to be re-run on macOS. $^{\dagger}$Skipped tests need a model run or a tool that is not in a clean clone; with a committed model run substituted, the skipped polling and release tests pass. $^{\ddagger}$\texttt{ctx\_sim} is built only when a context-model run is given (\texttt{MM\_CTX\_MODEL}), which a clean clone does not contain.
-\end{table}
-\begin{table}[!t]
-\caption{\label{tab:t21}The Two Personalization Axes against the Base (ROC-AUC)}
-\centering
-\includegraphics{report_figs/tab21.pdf}
+\par\vspace{1pt}\raggedright $^{*}$One timing-sensitive simulation (\texttt{log\_rf\_sim}), written for the macOS scheduler, failed in the Linux container used for this count. $^{\dagger}$Skipped tests need a model run or a tool that is not in a clean clone; with a committed model run substituted, the skipped polling and release tests pass. $^{\ddagger}$\texttt{ctx\_sim} is built only when a context-model run is given (\texttt{MM\_CTX\_MODEL}), which a clean clone does not contain.
 \end{table}
 
-\subsection{Testing}
+
+\subsection{Testing}\label{sec:test}
 
 Testing is organised in levels, from single functions to the whole loop (Table~\ref{tab:t20}). The controller code that does not depend on QNX is built natively and unit-tested; a small library reproduces QNX message passing on the PC, so the real processes can be started together and driven by a scripted phone. The numbers in the table were obtained for this report from a clean clone on Linux.
 
 \emph{Isolation of logging.} The process simulations run a ride three times: with the logger, with the logger killed in the middle of the ride, and with its writer suspended for ten seconds. In all three, P1 loses no sample and P4 misses no cycle, and with the writer suspended every sample still reaches the file, because the ring holds 30 seconds.
 
-\emph{Model on the board.} For the in-context model, the check on the Raspberry Pi compares the C++ output with PyTorch for 0, 5, and 128 tokens. For the deployed combination (MLP and GRU) the largest difference was $1.8\times10^{-7}$, and three replayed 12-minute rides ran through P1--P4 with no lost sample or cycle and a largest inference time of 10 ms in a cycle.
+\emph{Model on the board.} For the in-context model, the check on the Raspberry Pi compares the C++ output with PyTorch for 0, 5, and 128 tokens. For the main model (FT-Transformer and self-attention) the largest difference in the output was $1.19\times10^{-7}$, far below the limit of $10^{-5}$, and three replayed 12-minute rides (72,000 samples each) ran through P1--P4 with no lost sample or cycle, 54 history tokens written per ride, and a largest inference time of 40.6 ms in a cycle (Table~\ref{tab:board}).
 
-\emph{End-to-end run on AWS.} On 3 December 2026 the environment was created with Terraform in the Sydney region. A gated model was published and assigned; the sync agent, started from a PC folder with the layout of a vehicle, uploaded one synthetic ride through a presigned URL, the instance verified and indexed it, and the agent downloaded the assigned release, verified its checksums, and switched to it. Three abuse cases were tried: different content of the same size on a signed URL was refused by S3, a second upload under the same key was refused, and a file whose metadata did not match its ride ID went to quarantine. All resources were then destroyed. In that run the release prefix was reached through an HTTPS front end; reading the same paths from the bucket has been tested only against a local static server.
+\emph{End-to-end run on AWS.} On 3 December 2026 the environment was created with Terraform in the Sydney region. A model chosen by the gate was published and assigned; the sync agent, started from a PC folder with the layout of a vehicle, uploaded one synthetic ride through a presigned URL, the instance verified and indexed it, and the agent downloaded the assigned release, verified its checksums, and switched to it. Three abuse cases were tried: different content of the same size on a signed URL was refused by S3, a second upload under the same key was refused, and a file whose metadata did not match its ride ID went to quarantine. All resources were then destroyed.
 
-\begin{table}[!t]
+
+
+
+
+\subsection{Evaluation and Analysis}\label{sec:eval}
+
+\subsubsection{Protocol and statistics}
+All reaction results are ROC-AUC per device (fan, ambient, dots) on the cycles in which the passenger could have turned the device on, on vehicles and passengers held out from training; the mean is over the three devices. A personalized model is always compared with its base on the same rows. Every neural model was trained with two seeds; tables give the seed chosen on the validation persons and, where stated, the range over seeds. The gate uses 200 bootstrap resamples of the validation rides, and the gate study on real persons uses 50 random person splits with four updates each (200 updates). Results on the TU Delft data use person-level 5-fold cross-validation with PR-AUC as the main metric, because the positive rate falls to 1.2\% at MISC~$\geq$6 (Table~\ref{tab:t24}).
+
+\subsubsection{Main model}
+On the scored half of the synthetic fleet (157,817 rows; vehicles and persons not used in training), the main model reaches ROC-AUC 0.823, 0.907, and 0.907 for the three devices, a mean of 0.879 (0.874 with the other seed). Table~\ref{tab:ablation} separates what the history contributes. Without history the model falls back to the common stage 1 (0.663). Given another passenger's history it drops to 0.570, below the value without history, so it reads \emph{whose} history it is; removing the reaction bit costs 0.184, so it reads \emph{what the passenger did}; and removing the situation summary from the tokens costs 0.037, so it also uses \emph{in which situation} the passenger reacted. Table~\ref{tab:prior} shows that the gain appears after a passenger's first one to three rides (fan 0.634 $\rightarrow$ 0.836) and holds for passengers with ten or more rides. Fig.~\ref{fig:curve} shows that the validation ROC-AUC of stage 2 rises from 0.861 after 1,000 steps to 0.875 at 8,000 steps, where training stopped early.
+
+\begin{table}[!htb]
+\caption{\label{tab:ablation}Main Model: What the History Contributes (ROC-AUC, Fleet Trips 25--48)}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Input to stage 2} & \textbf{Fan} & \textbf{Amb.} & \textbf{Dots} & \textbf{Mean}\\
+\hline
+Own history, latest 128 tokens & 0.823 & 0.907 & 0.907 & \textbf{0.879}\\
+\hline
+No history (stage 1 only) & 0.665 & 0.681 & 0.650 & 0.665\\
+\hline
+Empty history (stage 2) & 0.665 & 0.687 & 0.639 & 0.663\\
+\hline
+Another passenger's history & 0.589 & 0.610 & 0.510 & 0.570\\
+\hline
+Reaction bit removed & 0.725 & 0.746 & 0.614 & 0.695\\
+\hline
+Situation summary removed & 0.764 & 0.871 & 0.891 & 0.842\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[!htb]
+\caption{\label{tab:prior}Main Model by the Passenger's Earlier Rides (Common Stage 1 $\rightarrow$ In-Context, ROC-AUC)}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{|c|r|c|c|c|}
+\hline
+\textbf{Earlier rides} & \textbf{Rows} & \textbf{Fan} & \textbf{Ambient} & \textbf{Dots}\\
+\hline
+0 & 10,510 & 0.686 $\rightarrow$ 0.689 & 0.682 $\rightarrow$ 0.668 & 0.685 $\rightarrow$ 0.694\\
+\hline
+1--3 & 33,669 & 0.634 $\rightarrow$ 0.836 & 0.680 $\rightarrow$ 0.864 & 0.658 $\rightarrow$ 0.829\\
+\hline
+4--9 & 62,444 & 0.653 $\rightarrow$ 0.873 & 0.671 $\rightarrow$ 0.885 & 0.652 $\rightarrow$ 0.887\\
+\hline
+10+ & 250,653 & 0.659 $\rightarrow$ 0.822 & 0.693 $\rightarrow$ 0.915 & 0.645 $\rightarrow$ 0.904\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright All fleet rows (357,276), seed 1 of run v032.
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=4.2cm,xlabel={Training step of stage 2},ylabel={Validation ROC-AUC},
+  xmin=500,xmax=10500,ymin=0.855,ymax=0.88,xtick={1000,2000,...,10000},
+  xticklabel style={font=\tiny},yticklabel style={font=\tiny,/pgf/number format/fixed,/pgf/number format/precision=3},
+  label style={font=\scriptsize},legend style={font=\tiny,at={(0.98,0.04)},anchor=south east},
+  scaled x ticks=false,grid=major,grid style={gray!25}]
+\addplot[thick,blue,mark=*,mark size=1.2pt] coordinates {(1000,0.861)(2000,0.868)(3000,0.870)(4000,0.863)(5000,0.872)(6000,0.871)(7000,0.873)(8000,0.875)(9000,0.874)(10000,0.874)};
+\addplot[thick,orange,mark=square*,mark size=1.2pt] coordinates {(1000,0.862)(2000,0.867)(3000,0.870)(4000,0.870)(5000,0.871)(6000,0.868)(7000,0.873)(8000,0.872)(9000,0.871)(10000,0.872)};
+\legend{Seed 1 (released), Seed 0}
+\end{axis}
+\end{tikzpicture}
+\caption{\label{fig:curve}Training of the main model: validation ROC-AUC of stage 2 on the 60 validation persons of the reaction world (one NVIDIA B300). The released seed stopped early at step 8,000 (0.875).}
+\end{figure}
+
+\subsubsection{Encoder and context model}
+Table~\ref{tab:t22} compares the four combinations that were exported to the controller, trained on the same reaction world and scored on the same fleet. All four reach a mean ROC-AUC between 0.871 and 0.882, and the differences are of the same size as the difference between two seeds of one combination. Accuracy alone therefore does not decide among them; the main model was chosen for its encoder and for the way attention reads the history (Section~\ref{sec:models}), at a cost that the 10-second period easily absorbs.
+
+\begin{table}[!htb]
 \caption{\label{tab:t22}In-Context Model: Encoder and Context Model Combinations}
 \centering
-\includegraphics{report_figs/tab22.pdf}
+\scriptsize
+\setlength{\tabcolsep}{2.0pt}
+\begin{tabular}{|l|c|c|c|c|c|c|}
+\hline
+\textbf{Encoder + context} & \textbf{Fan} & \textbf{Amb.} & \textbf{Dots} & \textbf{Mean (seeds)} & \textbf{No hist.} & \textbf{Pi cycle}\\
+\hline
+\textbf{FT + self-att. (main)} & 0.823 & 0.907 & 0.907 & 0.879 (0.874--0.879) & 0.663 & 10.3 ms\\
+\hline
+MLP + GRU & 0.829 & 0.905 & 0.912 & 0.882 (0.879--0.882) & 0.646 & 43 $\mu$s\\
+\hline
+MLP + self-att. & 0.813 & 0.906 & 0.910 & 0.876 (0.872--0.876) & 0.659 & 9.1 ms\\
+\hline
+MLP + cross-att. & 0.805 & 0.898 & 0.909 & 0.871 (0.871--0.878) & 0.667 & 0.18 ms\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright ROC-AUC per device on eligible cycles of fleet trips 25--48. Pi cycle: one passenger, 128 tokens. The FT row was trained with a slightly different split and token rule than the MLP rows.
 \end{table}
-\begin{table}[!t]
+
+Two broader searches support the comparison. On an earlier reaction world (360 training persons, 32 tokens, CPU), every stage-1 encoder combined with every stage-2 model (Table~\ref{tab:grid}) shows that any learned context model is far better than averaging the history (0.75), and that with self-attention the FT-Transformer and the raw features perform alike (0.891 and 0.896). On the GPU, 228 runs varied the stage-2 model, the number of tokens, and the simulated world (Table~\ref{tab:gpu}). With 128 tokens, self-attention with the age of each token in rides reached 0.857, the best stage 2, ahead of the GRU (0.853) and cross-attention (0.839); a wider stage-1 summary (64 instead of 32) added about 0.015, and reading older tokens instead of the latest 32 cost about 0.025. Fig.~\ref{fig:xgru} varies the world itself: attention (cross-attention, against the GRU) gains up to 0.022 when a passenger's reactions change with the situation from ride to ride, and loses up to 0.012 when they do not, which is why the advantage of attention depends on how real passengers behave.
+
+\begin{table}[!htb]
+\caption{\label{tab:grid}Stage 1 $\times$ Stage 2 on an Earlier Reaction World (Mean ROC-AUC, 32 Tokens)}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Stage 1 $\backslash$ stage 2} & \textbf{Self-att.} & \textbf{GRU (query first)} & \textbf{GRU} & \textbf{History mean}\\
+\hline
+FT-Transformer & 0.891 & 0.898 & 0.887 & 0.758\\
+\hline
+MLP & 0.885 & 0.883 & 0.871 & 0.748\\
+\hline
+None (features) & 0.896 & 0.870 & 0.868 & 0.753\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[!htb]
+\caption{\label{tab:gpu}GPU Search of Stage 2 (Base World, Mean ROC-AUC)}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Stage 2 $\backslash$ tokens read} & \textbf{32} & \textbf{128} & \textbf{256}\\
+\hline
+GRU & 0.841 & 0.853 & 0.852\\
+\hline
+Cross-attention & 0.839 & 0.839 & 0.839\\
+\hline
+Cross-attention + ride age & 0.841 & 0.853 & 0.852\\
+\hline
+Self-attention & 0.842 & 0.850 & 0.844\\
+\hline
+Self-attention + ride age & 0.846 & \textbf{0.857} & 0.854\\
+\hline
+Per-device mean of history (baseline) & -- & 0.842 & --\\
+\hline
+\multicolumn{4}{|l|}{\textit{Other changes (cross-attention / GRU)}}\\
+\hline
+Stage-1 width 8 / 32 / 64 & \multicolumn{3}{l|}{0.834 / 0.847;\ 0.839 / 0.853;\ 0.854 / 0.868}\\
+\hline
+Latest 32 tokens / mixed older 32 & \multicolumn{3}{l|}{0.839 / 0.841;\ 0.817 / 0.815}\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright One NVIDIA B300 on Nebius; 228 runs in total.
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.5\columnwidth,height=7.2cm,bar width=6pt,
+  xlabel={ROC-AUC, cross-attention $-$ GRU},label style={font=\scriptsize},
+  xmin=-0.032,xmax=0.036,ymin=0.4,ymax=11.6,
+  ytick={1,...,11},yticklabels={{Base world (20 rides, 128 tokens)},{4 sit., in blocks},{4 sit., every ride, 60 rides},{1 situation},{4 sit., every ride, half difference},{4 sit., lasts 10 rides},{4 sit., lasts 10 rides, drift},{4 sit., every ride},{4 sit., every ride, rare events},{4 sit., every ride, 400 rides},{2 sit., every ride}},
+  yticklabel style={font=\tiny},xticklabel style={font=\tiny,/pgf/number format/fixed,/pgf/number format/precision=2},
+  xtick={-0.01,0,0.01,0.02,0.03},
+  nodes near coords,nodes near coords style={font=\tiny,/pgf/number format/fixed,/pgf/number format/precision=3,/pgf/number format/fixed zerofill},
+  point meta=x,scaled x ticks=false,xmajorgrids,grid style={gray!25}]
+\addplot[fill=blue!55,draw=blue!70] coordinates {(-0.012,1)(-0.011,2)(-0.004,3)(-0.002,4)(0.000,5)(0.000,6)(0.003,7)(0.009,8)(0.011,9)(0.020,10)(0.022,11)};
+\end{axis}
+\end{tikzpicture}
+\caption{\label{fig:xgru}Attention against the GRU in simulated worlds that differ in how a passenger's reactions depend on the situation (``sit.'': number of situation types; ``every ride'': the passenger's response to a situation changes from ride to ride). Worlds of 160 persons $\times$ 200 rides (20 validation, 40 test persons); 512 tokens.}
+\end{figure}
+
+\subsubsection{Personalization against the common model}
+Table~\ref{tab:t21} compares the two personalization axes on an earlier synthetic fleet (20 vehicles; the first 20 rides of a vehicle for personalization and the next 10 for scoring). Retraining the GBM base on each vehicle's own 20 rides (axis A) lifts it from 0.59--0.67 to 0.84--0.86, and the in-context model (axis B) reaches 0.87--0.90 without any training per vehicle. Fig.~\ref{fig:prior} shows the difference in speed: the in-context model reaches a mean of 0.815 after one to three earlier rides of a passenger, whereas a per-vehicle model retrained after every ride reaches 0.683 and needs ten or more rides to come close (0.850 against 0.895). The few-shot base itself (run v034, 600,000 rows) reaches 0.718, 0.688, and 0.657 on 61,441 held-out rows.
+
+\begin{table}[!htb]
+\caption{\label{tab:t21}The Two Personalization Axes against the Base (ROC-AUC)}
+\centering
+\includegraphics{report_figs/tab21.pdf}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=4.4cm,ylabel={Mean ROC-AUC},xlabel={Earlier rides of the passenger},
+  symbolic x coords={0,1--3,4--9,10+},xtick=data,ymin=0.5,ymax=0.97,
+  label style={font=\scriptsize},ticklabel style={font=\tiny},
+  legend style={font=\tiny,at={(0.5,-0.42)},anchor=north,legend columns=1},grid=major,grid style={gray!25}]
+\addplot[thick,blue,mark=*] coordinates {(0,0.641)(1--3,0.815)(4--9,0.875)(10+,0.895)};
+\addplot[thick,orange,mark=square*] coordinates {(0,0.665)(1--3,0.683)(4--9,0.782)(10+,0.850)};
+\addplot[thick,gray,mark=triangle*] coordinates {(0,0.602)(1--3,0.582)(4--9,0.554)(10+,0.590)};
+\legend{In-context (history only),Per-vehicle LightGBM (retrained every ride),Common model (no personalization)}
+\end{axis}
+\end{tikzpicture}
+\caption{\label{fig:prior}How fast each method adapts to a passenger, on an earlier reaction world (360 training persons, 20 held-out vehicles, 32 tokens).}
+\end{figure}
+
+Within the few-shot axis, Table~\ref{tab:fewshot} compares how much of a model is adapted per vehicle. Continuing LightGBM with 30 trees and refitting only its 2,100 leaf values give similar gains; for an FT-Transformer, adapting the output head and the last layer gives the best single result (0.852, 0.895, 0.834), but on a base trained on 120 persons and applied to 150 new persons, an FT-Transformer fine-tuned on 50 events beat a single LightGBM for the three devices in only 6, 3, and 3 of 9 runs. LightGBM was kept for the few-shot axis because it reuses the runtime that is already on the controller.
+
+\begin{table}[!htb]
+\caption{\label{tab:fewshot}Few-Shot Adaptation per Vehicle (Earlier Fleet, 20 Vehicles, ROC-AUC)}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Method (values adapted per vehicle)} & \textbf{Fan} & \textbf{Amb.} & \textbf{Dots}\\
+\hline
+LightGBM, common (none) & 0.669 & 0.591 & 0.632\\
+\hline
+LightGBM, continued (30 trees) & 0.837 & 0.860 & 0.852\\
+\hline
+LightGBM, leaf values only (2,100) & 0.848 & 0.844 & 0.811\\
+\hline
+FT-Transformer, common (none) & 0.642 & 0.529 & 0.570\\
+\hline
+FT-Transformer, head only (99) & 0.848 & 0.872 & 0.816\\
+\hline
+FT-Transformer, body + head (24,000) & 0.836 & 0.850 & 0.811\\
+\hline
+FT-Transformer, head + last layer & 0.852 & 0.895 & 0.834\\
+\hline
+\end{tabular}
+\par\vspace{1pt}\raggedright 80 persons, 271,353 rows; the first 20 rides of each vehicle adapt the model and the next 10 are scored.
+\end{table}
+
+\subsubsection{Why the few-shot update needs a gate}
+An update from few rides can be worse than the model it replaces. This was measured on real persons, with the risk form of the model because the data contain no reactions: the 17 TU Delft participants were split 50 times into 5 test persons, 4 validation persons, and 8 persons whose data arrive in four updates of 1, 1, 2, and 4 persons (Table~\ref{tab:t23}, Fig.~\ref{fig:gate}). Always continuing the model made it worse than the step before in 92 of 200 updates, and always retraining from the base in 99; choosing among the five candidates on the validation persons reduced this to 61 and the largest single drop from 0.100--0.141 to 0.075, and gave the highest final ROC-AUC (0.694). Against the model in use, the continued model improved 114 and worsened 86 of 200 updates (mean $+0.002$, largest drop $-0.097$), leaf refitting 109 and 91 ($+0.000$, $-0.046$), and retraining from the base 97 and 103 ($-0.004$, $-0.122$). No single rule is safe, which is why the gate compares them on held-out rides and the vehicle keeps the previous release. In two successive gate runs on one synthetic vehicle, the continued model was adopted both times (first with a gain of 0.11 on the fan device, then with a mean gain of 0.038 and a bootstrap win rate of 0.87), while leaf refitting and retraining from the base did not reach the 0.8 win rate and were rejected.
+
+\begin{table}[!htb]
 \caption{\label{tab:t23}Stability of Few-Shot Updates (TU Delft, MISC $\geq$4, 50 Splits $\times$ 4 Updates)}
 \centering
 \includegraphics{report_figs/tab23.pdf}
 \end{table}
-\begin{table}[!t]
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=4.2cm,xlabel={Number of updates},ylabel={Test ROC-AUC (mean of 50 splits)},
+  xtick={0,1,2,3,4},ymin=0.676,ymax=0.700,label style={font=\scriptsize},ticklabel style={font=\tiny,/pgf/number format/fixed,/pgf/number format/precision=3},
+  legend style={font=\tiny,at={(0.5,-0.4)},anchor=north,legend columns=2},grid=major,grid style={gray!25}]
+\addplot[thick,orange,mark=square*] coordinates {(0,0.688)(1,0.689)(2,0.695)(3,0.698)(4,0.691)};
+\addplot[thick,gray,mark=triangle*] coordinates {(0,0.688)(1,0.689)(2,0.685)(3,0.680)(4,0.682)};
+\addplot[thick,blue,mark=*] coordinates {(0,0.688)(1,0.685)(2,0.690)(3,0.690)(4,0.694)};
+\addplot[dashed,black,domain=0:4] {0.691};
+\legend{Always continue (92/200 worse),Always retrain (99/200 worse),Gate (61/200 worse),Oman rule (0.691)}
+\end{axis}
+\end{tikzpicture}
+\caption{\label{fig:gate}Few-shot updates on real persons (TU Delft, MISC $\geq$4, 50 splits $\times$ 4 updates).}
+\end{figure}
+
+\subsubsection{Zero-shot model and real passengers}
+The risk form of the model is the part that can be checked against people. On the TU Delft data (17 persons, MISC~$\geq$4), the model trained only on synthetic rides reached ROC-AUC 0.70 without seeing any real label (0.71 to 0.72 when it was then continued on real labels), against 0.67 for the Oman rule and 0.63 to 0.66 for a model trained on the real data alone. A base built from synthetic data therefore carries over to real passengers at least for the link from motion to sickness, which supports using synthetic data for the base. Table~\ref{tab:t24} gives its person-level 5-fold results on synthetic rides (run v022: 120 persons, 1,920 rides, 288,320 rows). It is better than the Oman score alone at every level; with only the IMU and the clock in the test data, PR-AUC at $k\geq3$ is 0.840, against 0.852 with all groups and 0.841 for a model trained on the IMU and clock alone, so training with group dropout costs almost nothing when signals are missing.
+
+\begin{table}[!htb]
 \caption{\label{tab:t24}Earlier Risk Model, Person-Level 5-Fold (Synthetic MISC Labels)}
 \centering
 \includegraphics{report_figs/tab24.pdf}
 \end{table}
 
-\subsection{Results}
+The FT-Transformer encoder was also tested on this real data. Pre-trained without labels on 288,320 simulator rows (10,000 steps, feature reconstruction) and fine-tuned on the TU Delft participants with person-level 5-fold cross-validation, it reached PR-AUC 0.789 (ROC-AUC 0.72) at MISC~$\geq$3, against 0.828 (0.74) for the LightGBM base built from synthetic rides and 0.798 (0.71) for the Oman rule; with the speed group removed at test time it kept 0.779. Fig.~\ref{fig:frac} shows the case with the fewest labels: predicting MISC~6 after training on 7 persons and adapting on 8 others. LightGBM is stable at 0.68 whatever share of the 32 sessions carries a MISC~6 label, whereas the FT-Transformer needs all of them to catch up (0.590 with 6\% of the labels, 0.679 with 100\%), and unlabelled pre-training helps it only when labels are scarce. On small real datasets LightGBM is the safer learner; the FT-Transformer is used where a large synthetic training set is available, in the in-context model.
 
-All results on reactions come from synthetic data. The bases are trained on the synthetic reaction world, as designed, but the ``vehicle logs'' that personalize them are simulated as well, because real reaction logs do not yet exist in number. The results therefore show that each mechanism works and how the designs compare; they do not give real-world accuracy. The only evidence from real passengers is at the end of this subsection.
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=4.2cm,xlabel={Share of the 32 sessions with a MISC~6 label},ylabel={ROC-AUC, MISC 6},
+  symbolic x coords={6\%,13\%,25\%,100\%},xtick=data,ymin=0.58,ymax=0.70,label style={font=\scriptsize},ticklabel style={font=\tiny,/pgf/number format/fixed,/pgf/number format/precision=2},
+  legend style={font=\tiny,at={(0.98,0.04)},anchor=south east},grid=major,grid style={gray!25}]
+\addplot[thick,orange,mark=square*] coordinates {(6\%,0.683)(13\%,0.686)(25\%,0.685)(100\%,0.675)};
+\addplot[thick,blue,mark=*] coordinates {(6\%,0.590)(13\%,0.612)(25\%,0.644)(100\%,0.679)};
+\addplot[thick,blue!50,dashed,mark=o] coordinates {(6\%,0.613)(13\%,0.629)(25\%,0.640)(100\%,0.670)};
+\legend{LightGBM,FT-Transformer,FT-Transformer + unlabelled pre-training}
+\end{axis}
+\end{tikzpicture}
+\caption{\label{fig:frac}Learning MISC~6 from few real labels (TU Delft; 7 persons for training, 8 for adaptation, 2 for testing).}
+\end{figure}
 
-\subsubsection{Base models}
-Without personalization the two bases behave alike. On vehicles and passengers that were not used to build them, the GBM base reaches ROC-AUC 0.59 to 0.67 per device (first row of Table~\ref{tab:t21}), and the in-context base with an empty history reaches a mean of 0.65 to 0.67 (column ``No hist.'' of Table~\ref{tab:t22}). The features describe the motion and the situation, but whether a given passenger reaches for a device also depends on that passenger's habits, which no feature carries. This gap is what the two axes are for.
+\section{Use Cases}
 
-\subsubsection{The two axes against the base}
-Table~\ref{tab:t21} compares the axes on an earlier synthetic fleet (20 vehicles with fixed families; the first 20 rides of a vehicle for personalization and the next 10 for scoring). Retraining the GBM base on each vehicle's own 20 rides (axis A) lifts it to 0.84--0.86, and the in-context model (axis B) reaches 0.87--0.90 without any training per vehicle. Axis B also starts earlier: it reaches a mean of about 0.82 after one to three earlier rides of a passenger, whereas axis A needs its 20 rides and a batch.
-
-\subsubsection{Axis B: encoder and context model}
-Table~\ref{tab:t22} compares four combinations of encoder and context model on the same synthetic fleet, scored on later trips of vehicles and passengers held out from training. All four reach a mean ROC-AUC between 0.87 and 0.88, and the differences are of the same size as the difference between two seeds of one combination. The gain over the empty history, about 0.22, comes from the passenger's own record: for the MLP and GRU model, giving the history of another passenger lowers the mean to 0.555, below the value without history, and removing the reaction bit from the tokens lowers it to 0.644. The model uses whose history it is and what the passenger did, not merely that a history exists. On the Raspberry Pi, one cycle costs 43~$\mu$s with the GRU and about 9 to 10 ms with encoder attention, which has to be recomputed over all tokens every cycle; all are far inside the 10-second period, but the GRU leaves the most margin and is the default release.
-
-The FT-Transformer encoder was also evaluated on its own. Pre-trained without labels on 288,320 simulator rows (10,000 steps, feature reconstruction) and fine-tuned on the TU Delft participants with person-level 5-fold cross-validation, it reached PR-AUC 0.789 (ROC-AUC 0.72) at MISC~$\geq$3 with all training persons, against 0.828 (0.74) for the GBM base built from synthetic rides and 0.798 (0.71) for the Oman rule. With the speed group removed at test time it kept 0.779, so it degrades gracefully when signals are missing, but it does not beat the GBM on this small real dataset. Together with its cost on the controller (10.3 ms per cycle against 43~$\mu$s for MLP and GRU), this is why the few-shot axis uses LightGBM and the default release of the in-context axis uses the MLP encoder.
-
-\subsubsection{Axis A: why the few-shot update needs a gate}
-An update from few rides can be worse than the model it replaces. This was measured on real persons, with the risk form of the model because the data contain no reactions: the 17 TU Delft participants were split 50 times into 5 test persons, 4 validation persons, and 8 persons whose data arrive in four updates (Table~\ref{tab:t23}). Always continuing the model made it worse than the step before in 92 of 200 updates, and always retraining from the base in 99; choosing among the five candidates on the validation persons reduced this to 61 and the largest single drop from 0.100--0.141 to 0.075, without lowering the final accuracy. The gate reduces regressions but does not remove them, which is why the vehicle also keeps the previous release. In two successive gate runs on one synthetic vehicle, the continued model was adopted both times (first with a gain of 0.11 on the fan device, then with a mean gain of 0.038 and a bootstrap win rate of 0.87), while leaf refitting and retraining from the base did not reach the 0.8 win rate and were rejected.
-
-\subsubsection{Earlier stage: the risk model and real passengers}
-The risk form of the model (FR-03) is the part that can be checked against people. On the TU Delft data (17 persons, MISC~$\geq$4), the model trained only on synthetic rides reached ROC-AUC 0.70 without seeing any real label (0.71 to 0.72 when it was then continued on real labels), against 0.67 for the Oman rule and 0.63 to 0.66 for a model trained on the real data alone. A base built from synthetic data therefore carries over to real passengers at least for the link from motion to sickness, which supports using synthetic data for the base. Table~\ref{tab:t24} gives its person-level 5-fold results on synthetic rides (run v022: 120 persons, 1,920 rides, 288,320 rows). It is better than the Oman score alone at every level; with only the IMU and the clock in the test data, PR-AUC at $k\geq3$ is 0.840, against 0.852 with all groups and 0.841 for a model trained on the IMU and clock alone, so training with group dropout costs almost nothing when signals are missing.
+Table~\ref{tab:t25} lists the use cases the implementation supports. For each, it gives the requirements it satisfies, the steps by which a passenger or the system uses the function, the test or run that exercises it, and the screenshot that shows it. The use cases that a passenger sees are shown in the screenshots of Section IV. Fig.~\ref{fig:app}(a) and (b) show the first connection of UC-1. Fig.~\ref{fig:hud}(b) and Fig.~\ref{fig:app}(d) show the three tiers of UC-2 on the vehicle display and on the phone. The switches in Fig.~\ref{fig:hud} and Fig.~\ref{fig:app}(b) are the manual override of UC-3, and the history in Fig.~\ref{fig:app}(c) lists the resulting reactions as ``By me''. Fig.~\ref{fig:hw} and Fig.~\ref{fig:hud}(b) show the turn input of UC-10. UC-4 to UC-9 run between the controller, the hub, and the training side and have no screen of their own; they are checked by the tests and runs named in the table. The demonstration video (linked under the abstract) shows UC-1, UC-2, UC-3, and UC-10 on the real devices.
 
 \begin{table*}[!t]
 \caption{\label{tab:t25}Use Cases}
@@ -1275,42 +1808,62 @@ UC-6 & End of ride and log upload & FR-09 & (1) P7 closes the ride file. (2) The
 \hline
 UC-7 & New model reaches the vehicle & FR-10 & (1) The batch produces a run, which is published and assigned. (2) The agent downloads and verifies it. (3) If a ride is open, the switch waits. (4) The next start uses the new release; a second assignment rolls back. & \texttt{test\_release}, \texttt{test\_sync\_agent}; AWS run & --\\
 \hline
-UC-8 & Returning passenger (in-context) & FR-05 & (1) At the end of a ride, tokens of the passenger's reactions are appended to the history file. (2) At the next ride the context is prepared once. (3) The predictions reflect the passenger's earlier reactions. & \texttt{ctx\_sim\_test}; replay on the Raspberry Pi & --\\
+UC-8 & Returning passenger (in-context) & FR-05 & (1) At the end of a ride, tokens of the passenger's reactions are appended to the history file. (2) At the next ride the context is prepared once. (3) The main model attends to the passenger's earlier reactions, and the predictions reflect them. & \texttt{ctx\_sim\_test}; replay on the Raspberry Pi & --\\
 \hline
 UC-9 & Per-vehicle update and gate (few-shot) & FR-05, FR-11 & (1) The batch builds five candidates from the vehicle's new rides. (2) It validates them on the vehicle's most recent rides. (3) A candidate that fails the rule is not released and the vehicle keeps its model. & \texttt{test\_gate}; runs on a synthetic vehicle & --\\
 \hline
-UC-10 & Turn ahead in the demonstration & FR-01, FR-04, FR-07 & (1) The presenter touches the right touch sensor before a curve. (2) \texttt{turn\_sig} sends the turn to P6, which forwards \texttt{TURN} to the display. (3) The display shows ``Right turn ahead''. (4) With Tier 2 on, the glow and the edge dots move to the right before the vehicle turns. & \texttt{test\_turn} (branch \texttt{feat/\allowbreak hud-web-live}); demonstration & Fig.~\ref{fig:hw}; Fig.~\ref{fig:hud}(b)\\
+UC-10 & Turn ahead in the demonstration & FR-01, FR-04, FR-07 & (1) The presenter touches the right touch sensor before a curve. (2) \texttt{turn\_sig} sends the turn to P6, which forwards \texttt{TURN} to the display. (3) The display shows ``Right turn ahead''. (4) With Tier 2 on, the glow and the edge dots move to the right before the vehicle turns. & \texttt{test\_turn}; demonstration & Fig.~\ref{fig:hw}; Fig.~\ref{fig:hud}(b)\\
 \hline
 \end{tabular}
 \end{table*}
 
-\subsection{Use Cases}
+\section{Software Installation Guide}
 
-Table~\ref{tab:t25} lists the use cases the implementation supports. For each, it gives the requirements it satisfies, the steps by which a passenger or the system uses the function, the test or run that exercises it, and the screenshot that shows it. The use cases that a passenger sees are shown in the screenshots of Section IV. Fig.~\ref{fig:app}(a) and (b) show the first connection of UC-1. Fig.~\ref{fig:hud}(b) and Fig.~\ref{fig:app}(d) show the three tiers of UC-2 on the vehicle display and on the phone. The switches in Fig.~\ref{fig:hud} and Fig.~\ref{fig:app}(b) are the manual override of UC-3, and the history in Fig.~\ref{fig:app}(c) lists the resulting reactions as ``By me''. Fig.~\ref{fig:hw} and Fig.~\ref{fig:hud}(b) show the turn input of UC-10. UC-4 to UC-9 run between the controller, the hub, and the training side and have no screen of their own; they are checked by the tests and runs named in the table.
+The repository README gives the full commands; the order is as follows.
 
-\subsection{Limitations and Remaining Work}
+\begin{enumerate}
+\item \textbf{Board.} Flash QNX OS 8 for the Raspberry Pi 4 with QNX SDP 8.0 (Windows host), enable UART3 with \texttt{controller/\allowbreak bringup/\allowbreak uart3.sh}, and build LightGBM 4.6.0 from source on the board as \texttt{lib\_lightgbm.so}.
+\item \textbf{Controller.} Copy the repository to the board and build it with CMake: \texttt{cmake -S controller -B build -DMM\_LIGHTGBM\_INCLUDE=\ldots{} -DMM\_LIGHTGBM\_LIB=\ldots}, then \texttt{cmake --build build} and \texttt{ctest --test-dir build}.
+\item \textbf{Bridge.} Open \texttt{firmware/\allowbreak bridge/\allowbreak mermaid\_bridge} in the Arduino IDE with the ESP32 package and NimBLE-Arduino, flash the ESP32-S3, and wire it to GPIO4/5 of the Raspberry Pi.
+\item \textbf{Phone and display.} Build and install \texttt{apps/\allowbreak android} with Android Studio and grant the Bluetooth and overlay permissions; serve \texttt{apps/\allowbreak hud-web} on \texttt{localhost} (for example \texttt{python -m http.server 8765}) and open \texttt{display.html} in Chrome.
+\item \textbf{Model.} Install a release on the board with \texttt{python3 ml/\allowbreak release.py push <run>} from a PC, or let the sync agent fetch the assigned release.
+\item \textbf{Cloud (optional).} Create the hub with \texttt{terraform apply} in \texttt{infra/\allowbreak aws}, deploy the API with \texttt{deploy\_api.sh}, and publish and assign releases with \texttt{release.py publish} and \texttt{assign}.
+\item \textbf{Run.} Start the controller with \texttt{controller/\allowbreak bringup/\allowbreak start.sh} (as root, for UART3) and stop it with \texttt{stop.sh}.
+\end{enumerate}
+
+\section{Discussion}
+
+\subsection{Challenges}
+
+The hardest part of the project was not one algorithm but the joints between parts that four people built on four platforms. The controller runs on QNX, the bridge on an ESP32-S3, the passenger application on Android, the display in a browser, and the training side in Python on AWS and on a rented GPU. We wrote every shared definition (messages, BLE identifiers, feature order, ride-file schema) once in \texttt{protocol/} at the start and generated the C++ header from it, and this was the decision that paid off most. Even so, every change of the feature list, which shrank from 77 to 52 slots over five versions, had to be carried through the controller, the simulator, and every model, and only the version number that each model file records kept an old model from being paired with a new feature order.
+
+The platform also forced changes that we had not planned. The QNX board support package does not support the onboard Bluetooth of the Raspberry Pi, so a separate BLE bridge had to be added; the QNX \texttt{strtod} function parsed some decimal values differently from the development PCs, so replay files had to become binary; the QNX timer rounds to its 1 ms tick, so the sampling loop had to sleep to absolute deadlines; and the controller ended up being built on the board itself rather than only with the cross-compiler of the QNX software development platform. Each of these was found only by running on the real board, which taught us to test on the target early rather than at the end.
+
+The second difficulty was data. No public dataset records when passengers would have turned an intervention on, so the base model had to be built from a simulator, and the requirements were rewritten several times as the prediction target moved from a sickness score to the passenger's own reaction. Changing the requirements was uncomfortable but correct, and the course's advice not to hesitate to change earlier sections helped. The choice of the main model was also revised as evidence came in: the MLP and GRU combination was the first in-context model on the board, and the FT-Transformer and self-attention combination replaced it once the GPU runs showed equal accuracy and the board showed that its 10.3 ms fit easily in the 10-second cycle.
+
+Non-technical difficulties were mostly about time, cost, and coordination. Work was split by platform, so integration waited until every part was ready, and the whole loop could be tried only late. A wide comparison of model variants was affordable only on a rented GPU; we kept its cost at 70,000 KRW by starting the machine only for planned batches of runs, and kept the AWS cost near zero by creating the environment with Terraform only when needed. What we would improve is to integrate earlier and more often, and to collect real reaction logs from real rides as early as possible.
+
+\subsection{Limitations}
 
 \begin{itemize}
 
-\item \textbf{Data.} By design, synthetic data build only the base. In this evaluation, however, the logs that personalize the base were simulated too, with passengers whose habits were written by the team, because real reaction logs in a number sufficient to retrain or to score a model do not exist yet. The comparison of the two axes has to be repeated with real logs. Later, the ride logs that have accumulated are also to be augmented, that is, further training rides are to be derived from the logged rides themselves, and added to the training data, so that the first real logs count for more than their number; this is not implemented.
+\item \textbf{Synthetic reactions.} By design, synthetic data build only the base. In this evaluation, however, the logs that personalize the base were simulated too, with passengers whose habits were specified by the team with Claude, because real reaction logs in a number sufficient to retrain or to score a model do not exist yet. The reaction results (0.879 for the main model) therefore show how the designs compare in a world that follows our assumptions; they are not real-world accuracy, and the comparison of the model kinds has to be repeated with real logs.
 
-\item \textbf{Board.} The sync agent and the \texttt{gbm3} evaluator have not been run on the Raspberry Pi. The agent needs \texttt{curl}, a checksum tool, and a set clock on the board; the network link of the vehicle (a mobile router or a phone hotspot) has not been chosen.
+\item \textbf{Small real dataset.} The only real labels come from 17 TU Delft participants under one-axis laboratory motion, and their sensor features beyond the fore-aft acceleration are reconstructed. With 17 persons the differences between methods (for example 0.70 against 0.67) have wide uncertainty, and the gate study shows how much a single split can vary.
 
-\item \textbf{Cloud.} The AWS environment has been run once and removed. The batch is started by hand, all vehicles share one API key, and reading releases from the bucket without credentials requires a bucket policy limited to the release prefix, which has not been exercised on AWS.
+\item \textbf{Model choice by a small margin.} The four in-context combinations are within 0.011 of each other, about the size of the seed-to-seed difference, and the FT row was trained with a slightly different split and token rule. The main model was chosen for its handling of missing signals and its reading of situations; the GPU worlds show that this advantage depends on how much real passengers' reactions vary with the situation, which is not yet known.
 
-\item \textbf{Integration.} The branch described here is not yet merged into \texttt{main}, and one process simulation has to be confirmed on macOS.
+\item \textbf{Histories across model updates.} When the common in-context model is replaced, the stored histories have to be rebuilt for the new encoder from the logged model inputs; this path has not been exercised with real logs.
 
-\item \textbf{Histories across model updates.} When the common in-context model is replaced, the stored histories have to be rebuilt for the new encoder (FR-11); this is designed but not implemented.
-
-\item \textbf{Compute.} The attention variants of the in-context model were trained on a rented GPU. The single instance has no GPU (2 vCPUs, 2 GB of memory), so in the current configuration the batch can retrain only models that train on a CPU: the GBMs and, as expected but not yet timed on the instance, the GRU model. Using an attention model in the batch requires a GPU, for example an instance that is started only for the batch.
+\item \textbf{Compute and cost of the weekly batch.} The main model needs a GPU to train, so a weekly update adds a GPU session to the running cost of the hub.
 
 \item \textbf{Effect.} As stated in Section I, the system validates prediction and triggers; whether the interventions reduce symptoms has not been measured.
 
 \end{itemize}
 
-\subsection{Future Extensions}
+\subsection{Future Work}
 
-The EV-specific extensions and the multimodal model are described in Section II. A further extension follows from the data that this system collects. Every ride log records when the motion was provocative and when passengers reacted. Aggregated over many vehicles and joined with position, these records give a map of the road segments, and of the ways of driving them, on which passengers tend to become sick. Two uses are planned.
+The EV-specific extensions and the multimodal model are described in Section II. First of all, the system has to be validated with real ride logs and passengers: collecting reaction logs from real rides, repeating the comparison of the model kinds with them, and measuring whether the interventions reduce symptoms. A further extension follows from the data that this system collects. Every ride log records when the motion was provocative and when passengers reacted. Aggregated over many vehicles and joined with position, these records give a map of the road segments, and of the ways of driving them, on which passengers tend to become sick. Two uses are planned.
 
 \begin{itemize}
 
@@ -1321,16 +1874,6 @@ The EV-specific extensions and the multimodal model are described in Section II.
 \end{itemize}
 
 Ride logs deliberately contain no position today (NFR-03). This extension therefore requires position to be logged with explicit consent and to be aggregated over many vehicles, so that no single passenger's trips can be reconstructed. It also needs many more rides per road segment than a prototype fleet provides.
-
-\section{Discussion}
-
-The hardest part of the project was not one algorithm but the joints between parts that four people built on four platforms. The controller runs on QNX, the bridge on an ESP32-S3, the passenger application on Android, the display in a browser, and the training side in Python on AWS. We wrote every shared definition (messages, BLE identifiers, feature order, ride-file schema) once in \texttt{protocol/} at the start and generated the C++ header from it, and this was the decision that paid off most. Even so, every change of the feature list, which shrank from 77 to 52 slots over five versions, had to be carried through the controller, the simulator, and every model, and only the version number that each model file records kept an old model from being paired with a new feature order.
-
-The platform also forced changes that we had not planned. The QNX board support package does not support the onboard Bluetooth of the Raspberry Pi, so a separate BLE bridge had to be added; the QNX \texttt{strtod} function parsed some decimal values differently from the development PCs, so replay files had to become binary; and the controller ended up being built on the board itself rather than only with the cross-compiler of the QNX software development platform. Each of these was found only by running on the real board, which taught us to test on the target early rather than at the end.
-
-The second difficulty was data. No public dataset records when passengers would have turned an intervention on, so the base model had to be built from a simulator, and the requirements were rewritten several times as the prediction target moved from a sickness score to the passenger's own reaction. Changing the requirements was uncomfortable but correct, and the course's advice not to hesitate to change earlier sections helped.
-
-Non-technical difficulties were mostly about time and cost. Work was split by platform, so integration waited until every part was ready, and the branch described here is still under review. We kept cloud and GPU costs low by creating the AWS environment with Terraform only when needed and removing it afterwards. What we would improve is to integrate and merge more often, and to collect real reaction logs from real rides as early as possible.
 
 \begin{thebibliography}{00}
 \bibitem{apple} Apple Inc., ``Apple announces new accessibility features, including Eye Tracking, Music Haptics, and Vocal Shortcuts,'' Apple Newsroom, May 2024.
@@ -1352,6 +1895,13 @@ Non-technical difficulties were mostly about time and cost. Work was split by pl
 \bibitem{pytorch} A. Paszke et al., ``PyTorch: An imperative style, high-performance deep learning library,'' in Advances in Neural Information Processing Systems 32 (NeurIPS 2019), 2019.
 \bibitem{s3pricing} Amazon Web Services, ``Amazon S3 pricing.'' [Online]. Available: \url{https://aws.amazon.com/s3/pricing/}
 \bibitem{s3perf} Amazon Web Services, ``Best practices design patterns: optimizing Amazon S3 performance,'' Amazon S3 User Guide. [Online]. Available: \url{https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html}
+\bibitem{kotian25} V. Kotian, D. M. Pool, and R. Happee, ``Personalizing motion sickness models: estimation and statistical modeling of individual-specific parameters,'' Frontiers in Systems Neuroscience, 2025.
+\bibitem{sae25} S. Kolachalama et al., ``A deep learning framework for time series prediction of passenger motion sickness based on vehicle dynamics data,'' SAE Technical Paper 2025-01-8104, 2025.
+\bibitem{xie25} W. Xie, Z. Wang, Y. Jiang, C. Huang, J. Wang, and D. He, ``Exploring the effects of regenerative braking and the auditory cues for alleviating motion sickness in electric vehicles,'' International Journal of Human--Computer Interaction, 2025.
+\bibitem{comma2k19} H. Schafer, E. Santana, A. Haden, and R. Biasini, ``A commute in data: the comma2k19 dataset,'' arXiv:1812.05752, 2018.
+\bibitem{baton} ``BATON'' driving dataset (BATON-Sample), Hugging Face, CC BY-NC 4.0.
+\bibitem{golding} J. F. Golding, ``Predicting individual differences in motion sickness susceptibility by questionnaire,'' Personality and Individual Differences, vol. 41, no. 2, pp. 237--248, 2006.
+\bibitem{bos} J. E. Bos, S. N. MacKinnon, and A. Patterson, ``Motion sickness symptoms in a ship motion simulator: effects of inside, outside, and no view,'' Aviation, Space, and Environmental Medicine, vol. 76, no. 12, pp. 1111--1118, 2005.
 \end{thebibliography}
 
 \end{document}

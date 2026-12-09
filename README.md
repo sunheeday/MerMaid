@@ -1,6 +1,6 @@
 # An RTOS-Based Agentic System for Proactive Car Sickness Intervention
 
-**Group: MerMaid** · ITE351 AI & Applications, Hanyang University (2026 Fall)
+**Group: MerMaid**, ITE351 AI & Applications, Hanyang University (2026 Fall)
 
 | Name | Department | University | Email |
 |---|---|---|---|
@@ -9,14 +9,13 @@
 | Junmin Lee | Dept. of Information Systems | Hanyang University | junemin03@hanyang.ac.kr |
 | Hyeokjin Lee | Dept. of Information Systems | Hanyang University | dlgurwls0529@hanyang.ac.kr |
 
-
 **🎬 Video presentation:**
 
 [![MerMaid Video](https://img.youtube.com/vi/j9kgHbNH6jo/0.jpg)](https://youtu.be/j9kgHbNH6jo)
 
 **💻 Tech Vlog:** https://rough-shoemaker-ef4.notion.site/MerMaid-42be87c125318192a96ad3d6c74a1d55
 
-**📄 PPT:**
+**📄 Final report (IEEE, LaTeX):** [docs/MerMaid_Final_Report_1209.pdf](docs/MerMaid_Final_Report_1209.pdf) ([source](docs/MerMaid_Final_Report_1209.tex))
 
 ---
 
@@ -24,18 +23,8 @@
 
 - [Abstract](#abstract)
 - [I. Introduction](#i-introduction)
-  - [A. Motivation](#a-motivation)
-  - [B. Problem Statement](#b-problem-statement)
-  - [C. What We Want to See at the End](#c-what-we-want-to-see-at-the-end)
 - [II. Datasets](#ii-datasets)
 - [III. Methodology](#iii-methodology)
-  - [A. System Architecture](#a-system-architecture)
-  - [B. Feature Extraction](#b-feature-extraction)
-  - [C. Risk Models](#c-risk-models)
-  - [D. Tiered Adaptive Intervention](#d-tiered-adaptive-intervention)
-  - [E. Personalized Sensitivity](#e-personalized-sensitivity)
-  - [F. Deployment on QNX](#f-deployment-on-qnx)
-  - [G. Passenger-Facing Interfaces](#g-passenger-facing-interfaces)
 - [IV. Evaluation & Analysis](#iv-evaluation--analysis)
 - [V. Related Work](#v-related-work)
 - [VI. Conclusion: Discussion](#vi-conclusion-discussion)
@@ -47,9 +36,9 @@
 
 ## Abstract
 
-As electric and autonomous vehicles turn the car into a space for entertainment and relaxation, motion sickness is becoming a major obstacle to passenger comfort, especially for occupants focused on screens. Because motion sickness accumulates over time rather than depending only on instantaneous acceleration, the timing and type of intervention must be decided proactively. This project proposes a QNX-based embedded system, prototyped on a Raspberry Pi, that estimates motion sickness risk from vehicle acceleration and accumulated motion exposure using one ordinal gradient boosting model whose inputs include a mathematical motion sickness model. Based on the estimated risk, passenger context, and individual tolerance, the system escalates through three interventions (airflow, ambient direction cues, and visual motion dots) and coordinates in-vehicle and mobile devices through RF communication. The project aims to demonstrate the feasibility of proactive and personalized motion sickness intervention in an embedded vehicle environment.
+Passengers who watch a screen in a moving car often get carsick, and the sickness builds up over the ride rather than coming from one hard brake. MerMaid is a controller for the car that acts before the passenger feels sick. It runs on QNX OS 8 on a Raspberry Pi 4, reads a 100 Hz motion sensor, and every 10 seconds predicts, for each passenger, how likely that passenger is to turn on each of three comfort aids in the next five minutes: airflow, ambient lighting that shows where the car is moving, and moving dots on the phone screen. It then turns them on in order of cost through devices connected over Bluetooth Low Energy.
 
-**Keywords:** motion sickness, proactive intervention, QNX, embedded system, lightweight machine learning
+The main model is an **in-context model**: an FT-Transformer summarises the current driving situation, and a self-attention model reads the passenger's latest 128 reactions, kept in the car, to adjust the prediction to that person without any per-person training. On held-out synthetic vehicles it lifts the mean ROC-AUC from 0.66 without history to **0.879**, and on the Raspberry Pi one prediction takes **10.3 ms** of the 10-second cycle. Two other models are released through the same cloud hub: a zero-shot risk model of the sickness score and a few-shot per-vehicle LightGBM model whose updates must pass a validation gate. On 17 real participants of the TU Delft dataset, a model trained only on synthetic rides reaches ROC-AUC 0.70 without any real label, against 0.67 for the standard Oman sickness model.
 
 ---
 
@@ -57,60 +46,64 @@ As electric and autonomous vehicles turn the car into a space for entertainment 
 
 ### A. Motivation
 
-Recent advances in electric vehicles (EVs), autonomous driving, and intelligent automotive technologies are changing the role of the automobile. Vehicles have traditionally served mainly as a means of transportation. As driving automation develops, however, passengers are expected to spend more time on non-driving activities such as watching videos, using personal devices, working, or relaxing. Cars are becoming personal spaces for entertainment and relaxation, which makes passenger comfort an increasingly important part of the in-vehicle user experience (UX).
+As cars become more automated, passengers, and in the future drivers, spend the ride on phones and in-car screens. This is exactly when motion sickness is worst: the eyes see a still screen while the inner ear feels the car accelerate, brake, and turn. Electric vehicles add their own pattern of motion through strong torque and regenerative braking, which has been linked to more sickness. A car that wants to be a comfortable living space has to deal with this.
 
-**Motion sickness** is one of the major obstacles to this change. Unlike drivers, who can see upcoming changes in direction, acceleration, and deceleration, passengers often have little awareness of what the vehicle is about to do. The problem gets worse when passengers focus on smartphones or in-vehicle displays instead of the road. And as autonomous driving lets even would-be drivers do non-driving activities, motion sickness may come to affect every occupant.
-
-The growing adoption of EVs adds further concerns. EVs have rapid torque response and regenerative braking, which produce acceleration and deceleration patterns different from those of conventional vehicles. Research has shown that stronger regenerative braking can increase motion sickness under certain driving conditions. So rather than relying only on driving behavior, we need a **proactive** system that identifies early signs of motion sickness and intervenes before symptoms get worse.
+Existing help is reactive and works on one device. Apple's Vehicle Motion Cues draw dots on an iPhone screen whenever motion is detected, the same way for everyone. Sickness, however, depends on how much motion has built up over the ride, on rest and re-exposure, and on the person. We wanted a car-side system that decides **when** to help and **which** help to give, for each passenger, and that gets better as it sees how its passengers actually react.
 
 ### B. Problem Statement
 
-Motion sickness is commonly explained by **sensory conflict**: information from the vestibular system does not match visual information. When a passenger focuses on a smartphone in a moving vehicle, their vision is fixed on a stationary object and tells them they are not moving, while the vestibular system senses the acceleration, braking, and turning. This mismatch contributes to discomfort.
+Given the car's motion so far, and what we know about a passenger, predict whether the passenger will want an intervention within the next five minutes, early enough to act before symptoms appear. Three constraints shape the problem:
 
-Motion sickness also does not depend only on instantaneous acceleration. Its severity **accumulates over time**, and how fast symptoms develop and recover varies widely between people. Detecting a sudden movement alone is therefore not enough. A better approach must consider accumulated motion exposure, exposure duration, and individual sensitivity.
-
-Existing comfort features usually react to vehicle motion or offer one specific kind of assistance. They do not decide *when* an intervention is needed or *which* response is most appropriate. From the passenger's point of view:
-
-- uncomfortable motion conditions should be detected **before** symptoms become severe;
-- help should come **without interrupting** ongoing activities;
-- intervention intensity and timing should **scale progressively** with the estimated risk.
-
-This calls for an integrated system that collects vehicle motion data, assesses motion sickness risk, and coordinates several in-vehicle comfort devices, while staying reliable and safe within the vehicle's embedded computing environment.
+1. **The target must keep producing labels after deployment.** A sickness score (MISC) needs the passenger to type a number, which almost nobody does. Every ride, however, records which passenger turned which device on or off. We therefore predict the passenger's **reaction** per device, and keep the sickness-score model as a zero-shot model and as the part we can check against real people.
+2. **The model must run on an embedded real-time controller.** Prediction runs on QNX next to 100 Hz sampling, without Python, and the controller output must equal the PC output.
+3. **There is no dataset of reactions.** No public data record when a passenger would have turned on a fan or a screen cue, so the first model has to come from a simulator, and the system has to learn from real rides afterwards.
 
 ### C. What We Want to See at the End
 
-At the end of the project we want an integrated prototype that demonstrates the full pipeline:
-
-1. **Data acquisition**: vehicle acceleration from an IMU or prerecorded signals
-2. **AI inference**: motion sickness risk estimated on a Raspberry Pi running QNX
-3. **Decision-making**: three interventions switched on in order according to risk and passenger context
-4. **Device control**: fan, HUD, and vehicle display driven automatically
-5. **Mobile integration**: visual motion cues and manual override on the passenger's phone over RF
-
-The main objective is to **demonstrate the feasibility of proactive, personalized, and automated motion sickness intervention in an embedded vehicle environment**. The selected dataset contains controlled one-axis motion stimuli without visual conditions or intervention outcomes. This project therefore focuses on validating **risk estimation and intervention triggers**, not on proving actual symptom reduction in real EVs.
+- The controller samples at 100 Hz without losing samples and decides every 10 seconds, with the model inside the cycle.
+- The three interventions switch on in order (airflow, then ambient light, then screen cues) as motion builds up, and per passenger.
+- A model trained only on synthetic rides carries over to real passengers at least for the link from motion to sickness.
+- Reading a passenger's own history makes the prediction clearly better than a model that treats everyone the same, and it does so after the first few rides.
+- New models reach the car safely: only between rides, checksum-verified, and never worse than the model in use on held-out data.
 
 ---
 
 ## II. Datasets
 
-We use two data sources:
+Every dataset is turned into the same shape: **one row per passenger per 10-second cycle, with 52 feature slots** (49 in use) defined once in `protocol/feature_order.json`. Missing signal groups are stored as NaN, never as zero, because a zero speed or a zero fan level is a real value. All splits are **by person** (and, for the fleet, by vehicle), so no passenger in a validation or test set contributes a row to training.
 
-- **Synthetic driving data** for training and structural experiments. Its labels are generated with the Oman model, so results on it show whether the structure works, not real-world accuracy.
-- **TU Delft 2022 motion sickness dataset** (17 participants) to validate the acceleration-based core against real passenger reports.
+| Dataset | What it contains | Size | Used for | Training / validation / test |
+|---|---|---|---|---|
+| Synthetic MISC world (runs v017, v022) | Simulated rides with MISC labels from the Oman model; whole signal groups dropped at random | 120 persons; 480 routes x 4 passengers = 1,920 rides; 286,788 rows (v017), 288,320 rows (v022) | Zero-shot risk model; pre-training of the FT encoder | Person-level 5-fold CV; thresholds on 18 held-out persons (15%) |
+| Synthetic reaction world, base (run v028) | Simulated persons with habits who turn devices on and off | 400 persons x 20 rides; **1,209,511 rows**; 46,505 history tokens | Base of the in-context model and of the few-shot LightGBM (600,000 sampled rows) | 340 persons train, 60 persons validation |
+| Synthetic fleet (run v028) | 20 vehicles with their own passengers, generated apart from the base persons | 20 vehicles x 48 trips; 80 persons; 2,681 person-rides; 357,276 rows | Evaluation of personalization | Trips 1-24 give history; trips 25-48 are scored (157,817 rows) |
+| TU Delft motion sickness dataset [3] | 17 participants, fore-aft motion at 4 amplitudes, rest and re-exposure, MISC every 30 s, MSSQ | 68 sessions; 19,494 rows | Check against real people; gate study; FT vs LightGBM | Person-level 5-fold; for the gate, 50 random splits into 5 test, 4 validation, 8 arriving persons |
+| BATON-Sample [9], comma2k19 [8] | Real drives with acceleration, no sickness labels | 15 motion features compared | Calibration of the simulator | Not used for training |
+| Board replay rides | Recorded and synthetic trips replayed on the Raspberry Pi | 31-min ride: 186,518 samples; three 12-min rides: 72,000 samples each | Timing and loss checks on QNX | - |
 
-> - Source / link and license
-> - Number of participants and sessions
-> - Motion stimulus: axis, frequency, amplitude, exposure duration, rest / re-exposure protocol
-> - Recorded signals and sampling rate
-> - Label: MISC (MIsery SCore) scale and how often it was reported
-> - Class balance after defining our risk labels
-> - Preprocessing steps (resampling, filtering, windowing, handling missing reports)
+### A. Synthetic Rides and the Reaction World
 
-**Known limitations.** The dataset uses controlled **one-axis** motion stimuli. It has **no visual conditions** (e.g., screen use) and **no intervention outcomes**. As a result:
+Our simulator, written in Python, drives synthetic trips made of straight roads, stops, turns, S-curves, roundabouts, hills, and highway, for combustion and electric cars with several regeneration levels. The same trip is replayed with different passengers, seats, and settings (domain randomization), so the model learns that the same motion can lead to different outcomes. For the reaction world, every simulated person has a susceptibility, habits (how early and how readily they reach for each device), and a phone-use pattern, and turns devices on and off during the ride. The descriptions of persons, vehicles, driving situations, and habits were written with the **Claude API** (claude-opus-5-5, structured output) and then fixed in the simulator configuration. The API returns the distributions (a few kilobytes of JSON, a few thousand output tokens), not the individuals; the simulator samples the 400 persons and 20 vehicles from them with a fixed seed.
 
-- screen-ON and screen-attention information are used as **activation conditions** for interventions, not as training features;
-- the model is validated as a risk estimator and trigger generator, not as proof that interventions reduce symptoms;
-- signals missing from the dataset (vehicle speed, CAN, navigation, and so on) come only from the simulator, so they prove that the model accepts these inputs, not that they improve accuracy.
+### B. Labels
+
+The labels come from the reactions with the same rules on the simulator, on the controller, and on the server, so a model trained on the synthetic world and a model updated from real cars share one definition:
+
+- **Positive:** the passenger turned the device on by hand within the next five minutes, or kept an automatic screen cue on for more than 30 s.
+- **Negative:** an automatic activation that the passenger turned off within 30 s, or a cycle in which the device could have been turned on and nothing happened for five minutes.
+- **Not used:** the minutes before another passenger turned on a shared device, untouched automatic activations of shared devices, two minutes after a manual off, and the last five minutes of a ride.
+
+For the risk model, the label is whether the highest MISC within the next five minutes is at least k, for k = 2 to 6.
+
+### C. Real Data
+
+- **TU Delft [3].** The only real sickness labels. Each participant sat through fore-aft oscillation at one of four amplitudes (1 to 2.5 m/s²), a 10-minute rest, and re-exposure, reporting MISC every 30 s. Only the fore-aft acceleration was measured; the other features that a car would provide are **reconstructed** by replaying each session as a virtual drive at a fixed 50 km/h. The labels are real, these inputs are not.
+- **BATON-Sample and comma2k19.** Real driving with acceleration. We used them to calibrate the simulator's motion over 15 features: our first simulator drove about twice as roughly as real drivers, and after calibration the mean Kolmogorov-Smirnov distance to the real distributions fell from **0.38 to 0.14**.
+
+### D. Known Limitations of the Data
+
+- The reaction labels exist only in the simulator until cars upload logs, and the habits were specified by us. Reaction results show how designs compare under our assumptions, not real-world accuracy.
+- TU Delft has 17 people and one-axis laboratory motion, so differences between methods have wide uncertainty.
 
 ---
 
@@ -118,169 +111,221 @@ We use two data sources:
 
 ### A. System Architecture
 
-The system is implemented on a **Raspberry Pi running QNX**, acting as a prototype vehicle-side controller. It is split into modular components so that sensors, models, and comfort functions can later be replaced or extended without redesigning the whole system:
+![System architecture](docs/blog/fig_system_architecture_1209.png)
 
-```mermaid
-flowchart LR
-  classDef done fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef part fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plan fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:5 3,color:#374151
+The system has four areas. The **car** holds the IMU (MPU-6050), the QNX controller on the Raspberry Pi 4, and an ESP32-S3 BLE bridge (the QNX board support package does not support the Pi's onboard Bluetooth). The **passenger devices** are an Android app (dots over any app, manual switches) and a web HUD that shows airflow and the ambient glow. The **hub** is one Amazon S3 bucket. The **training side** is one EC2 instance with a FastAPI log server and the weekly batch, plus a rented GPU (Nebius, one NVIDIA B300) for the in-context model. The car and the training side meet only at the hub: ride logs go up and model releases come down, both started by the car between rides.
 
-  subgraph PI["In the car · Raspberry Pi 4 · QNX 8.0 · C++17"]
-    direction LR
-    IMU["MPU-6050 IMU<br/>(not wired yet)"]:::plan
-    P1["P1 Acquisition<br/>10 ms · prio 40<br/>replay + LIVE (fake IMU)"]:::part
-    P2["P2 Features<br/>71 per 10 s · prio 30"]:::done
-    P3["P3 Inference<br/>LightGBM ×5 · prio 20"]:::done
-    P4["P4 Policy<br/>Tiers 1–3 · prio 15"]:::done
-    P5["P5 Device manager<br/>prio 14"]:::done
-    P6["P6 Communication<br/>UART ↔ QNX · prio 12"]:::done
-    P7["P7 Logger<br/>prio 11 / 9"]:::plan
-    CSV[("cycles.csv<br/>state/*.json")]:::done
-    SD[("SD card<br/>rides/*.sqlite")]:::plan
+### B. The Controller on QNX
 
-    IMU -->|"I2C 100 Hz"| P1
-    P1 -->|"Sample"| P2
-    P2 -->|"VEH"| P3
-    P3 -->|"RISK"| P4
-    P4 -->|"TIER_CMD · DEV_SYNC"| P5
-    P5 -->|"OUT_*"| P6
-    P6 -->|"CTX_SCR/OVR/PROF"| P4
-    P2 -->|"MOTION 100 ms"| P6
-    P4 --> CSV
-    P1 -.->|"shared-memory ring"| P7
-    P3 -.->|"LOG_INFER"| P7
-    P4 -.->|"LOG_DECISION"| P7
-    P6 -.->|"LOG_CTX · LOG_SYM"| P7
-    P7 -.-> SD
-  end
+![QNX processes](docs/blog/fig_qnx_processes.png)
 
-  subgraph DEV["Devices"]
-    ESP["ESP32-S3 bridge v8"]:::done
-    APP["Passenger app (Android)<br/>SYM input planned"]:::part
-    HUD["HUD · vehicle display<br/>(web)"]:::done
-  end
+The controller is seven QNX processes plus a sync script:
 
-  P6 <-->|"UART3"| ESP
-  ESP <-->|"BLE"| APP
-  ESP <-->|"BLE"| HUD
+| Process | Job | Priority |
+|---|---|---|
+| P1 Acquisition | 100 Hz IMU or trip replay | 40 |
+| P2 Features | ISO 2631-1 filter, 10 s / 1 min / 5 min windows, MSDV, Oman model, 52-slot vector | 30 |
+| P3 Inference | Model per registered phone; passenger histories | 20 |
+| P4 Policy | Thresholds, hold times, gates, cooldowns, tolerance; reaction labeler | 15 |
+| P5 Device manager | Registry, routing, safe off | 14 |
+| P6 Communication | UART frames to the BLE bridge | 12 |
+| P7 Logger | One SQLite file per ride | 11 / 9 |
+| P8 Sync (shell) | Upload, model polling | nice |
 
-  subgraph OFF["Off the car · Mac · Python 3.12"]
-    COL["collect_logs.py<br/>ssh"]:::plan
-    SRV["Log server<br/>FastAPI + SQLite"]:::plan
-    EXP["build_real<br/>--source mermaid"]:::plan
-    SIM["Simulator"]:::done
-    REAL["Real-drive converters<br/>comma2k19 · BATON · TU Delft"]:::done
-    CAL["calibrate.py<br/>KS score"]:::done
-    TRAIN["featurize → train.py"]:::done
-    RUNS[("runs/vNNN<br/>deployed v018")]:::done
-    LLM["Claude loop"]:::plan
-  end
+QNX features we relied on:
 
-  SD -.-> COL
-  COL -.-> SRV
-  SRV -.-> EXP
-  EXP -.-> TRAIN
-  SIM --> TRAIN
-  SIM --> CAL
-  REAL --> CAL
-  CAL -->|"parameter fit"| SIM
-  TRAIN --> RUNS
-  RUNS -->|"runs.py use → models · thresholds"| P3
-  SRV -.->|"summary stats"| LLM
-  LLM -.->|"sim parameter proposals"| SIM
-```
+- **Synchronous message passing** (`MsgSend`, `MsgReceive`, `MsgReply`). Receivers copy and reply at once, so P1 never waits for the model.
+- **Priority inheritance.** A server runs at its client's priority while it handles a message, so a lower stage cannot hold up sampling.
+- **Absolute-time sleep.** P1 sleeps to absolute deadlines on `CLOCK_MONOTONIC`, so the 10 ms period never drifts. The QNX timer rounds up to a 1 ms tick, so P1 always wakes about 1 ms late; the delay is constant and the interval stays 10 ms.
+- **Lock-free shared memory.** Raw samples reach the logger through a lock-free ring in shared memory, so a slow SD card never touches the control path.
 
-Green: working · amber: partly built · gray dashed: planned (see [docs/controller/DATA_LOGGING.md](docs/controller/DATA_LOGGING.md) for the logging and log-server design).
+### C. Features
 
-### B. Feature Extraction
+Each acceleration axis is filtered with the ISO 2631-1 motion sickness weighting (0.1 to 0.5 Hz). Over 10 s, 1 min, and 5 min windows we compute RMS per axis, separate RMS for braking and acceleration (regenerative braking shows up only in braking), jerk, yaw rate, and counts of hard events. Four features carry the accumulated state: **MSDV** since the start of the ride, the **Oman model** score (time constants 66 s and 502 s from TU Delft fits), its slow **sensitization** state, and a reserved sensory-conflict slot. The clock group adds ride time, a re-exposure flag after a rest, and time since the rest. The passenger profile adds the MSSQ score and a sensitivity derived from it.
 
-Features are grouped by where they come from: 52 values in 7 groups. The IMU and system clock are always available, and the rest (vehicle speed, cabin temperature and fan, seat row, passenger profile) are added as far as the vehicle and app provide them. Signals that have no source on the car and no path to the label (CAN pedals and EV signals, navigation, cabin noise) were removed in feature_order v5. A missing signal is passed as NaN. Motion is measured over short and long windows, alongside values accumulated over the ride such as MSDV and the Oman model's estimated sickness score.
+### D. Three Models, One Output
 
-### C. Risk Models
+| Kind | What it is | Personalized by |
+|---|---|---|
+| **In-context (main), `ctx_attn`** | FT-Transformer encoder + self-attention over the passenger's 128 latest reaction tokens | The passenger's history, read at inference |
+| Few-shot, `gbm3` | One LightGBM with the device as an input; per-car candidates chosen by a gate | A per-car model released weekly |
+| Zero-shot, `misc5` | Five LightGBM classifiers of P(MISC >= k), k = 2..6 | Questionnaire only |
 
-There is **one model**, not one model per tier. It estimates how far the passenger's sickness is likely to go within the next 5 minutes, and the tiers are decisions made on that estimate.
+**Main model.** Stage 1 turns each of the 49 features into a 32-dimensional token; a missing feature gets a learned *missing* token instead of a zero; two transformer layers (4 heads) mix them and a class token gives a 32-dimensional summary *e* of the current situation. Each past reaction is stored as a token [*e*, device one-hot, reaction bit], 36 values. Stage 2 is a two-layer self-attention model (64-dimensional, 4 heads, 71,747 parameters) over the current situation and the 128 latest tokens; the output at the current situation goes through a linear layer and a sigmoid to give the three probabilities. The current situation can attend to similar past situations and read how this passenger reacted then. Weights are exported from PyTorch to a flat float32 file and evaluated by our own C++17 code on QNX, so the car needs no PyTorch.
 
-- **Oman model.** A physiologically motivated model of how motion sickness accumulates and recovers over time. Its output is an input feature.
-- **Ordinal LightGBM.** Predicts the probability that the maximum MISC score reaches each level. Trees handle missing signals directly and are fast on an embedded CPU.
-- **Group dropout.** Whole feature groups are blanked during training, so the same model runs on vehicles with different equipment.
+**Few-shot model and gate.** Each week, for each car with at least five new rides and ten positive events, five candidates are built: A the model in use, B A plus 30 trees, C A with leaves refitted, D the base continued on all the car's rides, E the previous model. A candidate replaces A only if, on the car's latest 20% of rides, its mean ROC-AUC is at least 0.01 higher, no device drops by more than 0.01, and it wins in at least 80% of 200 bootstrap resamples.
 
-### D. Tiered Adaptive Intervention
+### E. Tiered Intervention Policy
 
-The higher the cost of a wrong activation, the more certainty, the longer confirmation, and the narrower conditions a tier requires.
-
-| Tier | Intervention | Device | Confirmation | Extra condition |
+| Tier | Device | Max false activations per hour | Hold | Gate |
 |---|---|---|---|---|
-| 1 | **Airflow** (fan) | Shared | 10 s | None |
-| 2 | **Ambient direction cue** (HUD) | Shared | 1 min | HUD screen on |
-| 3 | **Visual motion dots** | Each passenger's phone | 2 min | Screen on and attention |
+| 1 Airflow | Shared | 1.0 | 10 s | none |
+| 2 Ambient light | Shared (car display) | 0.5 | 1 min | display on |
+| 3 Screen dots | The passenger's phone | 0.25 | 2 min | screen on and watched |
 
-Confirmation is how long the risk must stay above the tier's threshold before the device turns on (`hold_cycles` in `controller/config/policy.json`, one cycle = 10 s).
+Hold times, gates, and the off rule are the same for every model; each release brings its own input and thresholds, picked on its own held-out data:
 
-Passengers can **manually override** any automatic intervention. The system never controls steering, braking, or other safety-critical driving functions.
+| Model (run) | Input of tiers 1, 2, 3 | Tier 1 | Tier 2 | Tier 3 | Chosen on |
+|---|---|---|---|---|---|
+| In-context, main (`ctx_attn`, v032) | P(fan), P(ambient), P(dots) | 0.89 | 0.95 | 0.95 | Scored fleet trips 25-48 |
+| Few-shot base (`gbm3`, v034) | P(fan), P(ambient), P(dots) | 0.32 | 0.26 | 0.25 | 60 validation persons |
+| Zero-shot (`misc5`, v018) | P(MISC>=3), P(MISC>=4), P(MISC>=4) | 0.46 | 0.47 | 0.54 | Replay on 18 held-out persons; tier 1 keeps detection >= 0.85 |
 
-### E. Personalized Sensitivity
+The values are not comparable between models: the in-context model, which reads the passenger's history, gives probabilities near 1 when it is sure, while `gbm3` predicts the rate of a 10-second row without history and stays low. Costlier interventions need higher confidence and longer confirmation. Shared devices follow the most sensitive passenger present, phones follow their own owner. A device turns off only after its probability stays 0.10 below the threshold for a minute. A manual off within 30 s raises that device's threshold (tolerance = 0.4 tanh(n/6)) and starts a 5-minute cooldown; a manual on lowers it. Thresholds are picked on held-out rides and ship inside each release with their model.
 
-People differ in both how easily they get sick and how much intervention they will accept. The passenger's motion sickness survey (the MSSQ score and the sensitivity computed from it) is a model input, so a new passenger is personalized from the survey alone. Adjustments learned while riding stay outside the model: if a passenger quickly turns off an intervention, that tier's threshold rises for future activations, and a per-person calibration fitted from ride logs (planned) shifts that passenger's predicted risk.
+### F. Learning After Deployment
 
-### F. Deployment on QNX
-
-Training runs on a development PC (Python, LightGBM). The trained model files are copied to the Raspberry Pi, where a LightGBM library built from source on QNX runs inference alongside decision-making and device control. PC and QNX results are compared on identical inputs; on a small test model they matched.
+Every ride is logged on the car and uploaded between rides to S3 through a presigned URL; the server verifies it and indexes it as Parquet tables read with DuckDB. Once a week, a batch rebuilds the reaction labels, retrains the common in-context model on a GPU, runs the few-shot gate car by car, checks that the C++ evaluator gives the same outputs as Python for every new model, and publishes immutable releases. Each car polls its assignment, verifies checksums, and switches only between rides, keeping the previous release for rollback.
 
 ### G. Passenger-Facing Interfaces
 
-- **Mobile app:** receives intervention commands from the controller, shows visual motion cues synchronized with vehicle movement, lets the passenger override interventions, and sends screen-state information (screen on, app in foreground) back.
-- **Vehicle display UI:** shows visual motion dots and current intervention status.
-- **HUD:** a separate view of the vehicle screen app that shows the ambient acceleration-direction cue. It is drawn on a black background with an optional mirror mode, so a phone or tablet placed under a tilted acrylic sheet or the windshield works as a reflective HUD. The cue shows only the direction of vehicle acceleration, so it does not need to be registered to the road like an AR-HUD.
-- **Communication:** bidirectional RF (Wi-Fi or Bluetooth) between controller and phones, with failure detection and a fallback over a wired connection to an external wireless router.
+<p>
+<img src="docs/blog/hud_right.jpg" width="62%" alt="HUD with a right turn ahead">
+<img src="docs/blog/app_cue_stopwatch.jpg" width="17%" alt="Screen dots over another app">
+<img src="docs/blog/app_home.jpg" width="17%" alt="App home">
+</p>
 
+The HUD (left) shows airflow and a glow on the side the car is moving toward; with a turn signal set, the glow and dots move before the car turns. The Android app (right) draws the dots over any app, shows the state of each tier, and has switches for manual override.
 
 ---
 
 ## IV. Evaluation & Analysis
 
-**Evaluation plan.**
+**Protocol.** ROC-AUC per device on the cycles in which the passenger could have turned the device on, on cars and passengers held out from training; "mean" is over the three devices. Neural models were trained with two seeds and the table shows the seed chosen on the validation persons with the range over seeds. The gate uses 200 bootstrap resamples; the gate study on real people uses 50 random person splits with four updates each (200 updates). TU Delft results use person-level 5-fold CV and PR-AUC, because positives fall to 1.2% at MISC >= 6.
 
-- **Person-level cross-validation**: no person appears in both training and test folds, which measures generalization to unseen passengers.
-- **Classification metrics**: PR-AUC and ROC-AUC, plus precision and recall for each tier.
-- **Robustness**: performance with feature groups blanked, compared with a model trained on the IMU and clock alone, and across EV and combustion vehicles.
-- **Real-data check**: the acceleration-based core against the TU Delft reports.
-- **Deployment consistency**: compare PC (Python) and QNX (LightGBM C API) outputs on identical inputs.
-- **System behavior**: replay journeys through the policy layer and measure detection rate, lead time, and false activations per hour for each tier.
+### A. The Main Model
+
+| Input to stage 2 | Fan | Ambient | Dots | Mean |
+|---|---|---|---|---|
+| **Own history, latest 128 tokens** | 0.823 | 0.907 | 0.907 | **0.879** |
+| No history (stage 1 only) | 0.665 | 0.681 | 0.650 | 0.665 |
+| Another passenger's history | 0.589 | 0.610 | 0.510 | 0.570 |
+| Reaction bit removed | 0.725 | 0.746 | 0.614 | 0.695 |
+| Situation summary removed | 0.764 | 0.871 | 0.891 | 0.842 |
+
+The history is worth about +0.21. Someone else's history is worse than none, so the model reads **whose** history it is; without the reaction bit it loses most of the gain, so it reads **what the passenger did**; and without the situation summary it loses 0.037, so it also uses **in which situation** the passenger reacted.
+
+![Training of the main model](docs/blog/fig_main_training.png)
+
+Training on one B300 took 2.9 minutes; validation ROC-AUC rose from 0.861 to 0.875 and training stopped early at step 8,000.
+
+### B. Which Encoder and Context Model
+
+| Encoder + context | Fan | Ambient | Dots | Mean (two seeds) | No history | One cycle on the Pi |
+|---|---|---|---|---|---|---|
+| **FT + self-attention (main)** | 0.823 | 0.907 | 0.907 | 0.879 (0.874-0.879) | 0.663 | 10.3 ms |
+| MLP + GRU | 0.829 | 0.905 | 0.912 | 0.882 (0.879-0.882) | 0.646 | 43 µs |
+| MLP + self-attention | 0.813 | 0.906 | 0.910 | 0.876 (0.872-0.876) | 0.659 | 9.1 ms |
+| MLP + cross-attention | 0.805 | 0.898 | 0.909 | 0.871 (0.871-0.878) | 0.667 | 0.18 ms |
+
+All four are within 0.011, about the gap between two seeds, so accuracy alone does not pick one. We chose FT + self-attention because the FT encoder treats a missing signal as its own token (cars differ in which signals they have), attention can look up similar past situations directly, and 10.3 ms is 0.1% of the 10-second cycle. A GPU search of 228 runs supports the choice: with 128 tokens, self-attention with the age of each token reached 0.857, ahead of the GRU (0.853) and cross-attention (0.839).
+
+![Attention vs GRU](docs/blog/fig_attention_vs_gru.png)
+
+When we changed the simulated world, attention beat the GRU by up to 0.022 when a passenger's reaction to a situation changes from ride to ride, and lost by up to 0.012 when it does not. Which world real passengers live in is something only real logs can answer.
+
+### C. Personalization: How Fast It Pays Off
+
+![Adaptation by rides](docs/blog/fig_adaptation_by_rides.png)
+
+| Method (earlier fleet, 20 cars) | Fan | Ambient | Dots |
+|---|---|---|---|
+| Common LightGBM, no personalization | 0.669 | 0.591 | 0.632 |
+| A. Per-car LightGBM, continued on 20 rides | 0.837 | 0.860 | 0.852 |
+| B. In-context, no per-car training | 0.882 | 0.904 | 0.873 |
+
+The in-context model is useful after one to three rides of a passenger (0.815), while a per-car model retrained after every ride needs ten or more rides to come close (0.850 vs 0.895).
+
+### D. Why Few-Shot Updates Need a Gate
+
+![Gate on TU Delft](docs/blog/fig_gate_tudelft.png)
+
+| Update rule (TU Delft, MISC >= 4) | Final ROC-AUC | Worse than previous | Largest drop |
+|---|---|---|---|
+| No update (synthetic base) | 0.688 | - | - |
+| Always continue | 0.691 | 92 / 200 | -0.100 |
+| Always retrain from base | 0.682 | 99 / 200 | -0.141 |
+| **Gate (best of five)** | **0.694** | **61 / 200** | **-0.075** |
+
+With few new people per update, any fixed rule makes the model worse almost half the time. The gate cuts regressions by a third and ends highest, but does not remove them, which is why the car also keeps the previous release.
+
+### E. Synthetic Training vs Real People
+
+| Risk model (TU Delft, MISC >= 4) | ROC-AUC |
+|---|---|
+| Trained on TU Delft only | 0.63-0.66 |
+| Oman model (formula) | 0.67 |
+| **Trained on synthetic rides only** | **0.70** |
+| Synthetic, then continued on real labels | 0.71-0.72 |
+
+A model that never saw a real label beats both the formula and a model trained on the 17 real people, which supports building the base from synthetic rides. On synthetic test persons, the risk model reaches PR-AUC 0.852 at MISC >= 3 with all signals and 0.840 with only the IMU and clock.
+
+![Few labels](docs/blog/fig_few_labels.png)
+
+With very few real labels (MISC 6, 7 people for training), LightGBM stays at about 0.68 while the FT-Transformer needs all labels to catch up (0.590 to 0.679). On small real data LightGBM is safer; the FT-Transformer is used where a large synthetic set exists, in the in-context model.
+
+### F. On the Board (Raspberry Pi 4, QNX 8.0)
+
+| Item | Measured | Criterion |
+|---|---|---|
+| 100 Hz sampling (live IMU) | mean 9,999.5 µs, SD 2.0 µs, none over 11 ms | 10 ms |
+| Sample loss, 31-min ride in real time | **0 of 186,518** | none |
+| 10 s cycle, features to decision | median 0.57 ms, max 2.03 ms | within 10 s |
+| Main model: load / one cycle (128 tokens) | 3.6 ms / median 10.3 ms, max 10.4 ms | < 1 s / within 10 s |
+| Main model vs PyTorch | max difference 1.19e-7 | < 1e-5 |
+| LightGBM, five classifiers: load / cycle for 9 phones | 95 ms / max 0.90 ms | < 1 s / < 10 ms |
+| LightGBM vs Python (4,202 rows) | max difference 2.2e-16, decisions 100% equal | < 1e-6 |
+
+### G. What the Results Say, and What They Do Not
+
+- The mechanisms work end to end: real-time sampling, per-passenger prediction, tiered control over BLE, logging, upload, gated releases, and history reading on the board.
+- The **reaction** numbers (0.879) come from a simulated world whose habits we wrote; they compare designs, not real-world accuracy.
+- The **real** evidence is the TU Delft check (0.70 vs 0.67), on 17 people and with partly reconstructed inputs.
+- Whether the interventions reduce sickness was not measured.
 
 ---
 
 ## V. Related Work
 
-**Commercial solutions.** Apple's **Vehicle Motion Cues** uses device sensors to detect vehicle motion and shows animated dots along the edges of the iPhone or iPad screen to reduce sensory conflict. Our system takes a **vehicle-centered** approach instead: a central controller evaluates risk and coordinates several interventions (airflow, ambient cues, motion dots), and it accounts for accumulated exposure and individual sensitivity rather than applying the same response to everyone.
+**Research.** Irmak et al. [2] measured how sickness builds and recovers with amplitude and time; we use their Oman time constants and their dataset [3]. Kotian et al. [4] showed that individual sickness can be tracked with two personal parameters, which motivated feeding the model each passenger's history. A deep learning model presented at SAE 2025 [5] predicts the sickness score from vehicle dynamics but predicts a score, not a reaction, and does not run on a car controller. Xie et al. [6] measured the effect of regenerative braking on sickness in EVs, which we reflect in the simulator. Golding's MSSQ-Short [10] initialises each passenger's sensitivity, and Bos et al. [11] showed the value of seeing the outside, the idea behind screen-edge cues.
 
-**Research.** Irmak et al. studied how acceleration amplitude and exposure duration relate to motion sickness development in controlled motion experiments. Their findings show time-dependent accumulation and recovery dynamics and the importance of individual sensitivity, which supports using the Oman model's output as an input to lightweight ML.
+**Products.** Apple's Vehicle Motion Cues [1] are the reference for our screen dots; ours are decided per passenger by the car and come with two other interventions.
 
-**Tools and libraries used.**
+**Tools and libraries.**
 
-> - Python, NumPy, pandas, scikit-learn, LightGBM, matplotlib
-> - QNX Software Development Platform, Raspberry Pi
-> - IMU sensor model, fan driver
-> - Mobile app framework
-> - Blogs / documentation consulted
+| Tool | Use |
+|---|---|
+| QNX SDP 8.0, QNX OS 8 | Real-time OS on the Raspberry Pi; message passing, priorities |
+| LightGBM 4.6.0 [12] | Zero-shot and few-shot models; same C API on the PC and on QNX |
+| PyTorch | Training the in-context model (FT-Transformer [13], self-attention [14], GRU [15]) |
+| NumPy, pandas | Features, labels, datasets |
+| Claude API (Anthropic) | Specification of the synthetic reaction world; simulator calibration proposals (fewer than 10 requests) |
+| Nebius GPU (NVIDIA B300) | Training the in-context models (228 comparison runs) |
+| FastAPI, DuckDB, boto3 | Log server, Parquet index, S3 access |
+| AWS S3, EC2, Terraform | Cloud hub, created and destroyed with one command |
+| NimBLE on ESP32-S3 | BLE bridge for up to 9 devices |
+| Kotlin, Jetpack Compose | Android passenger app |
+| Web Bluetooth | HUD in Chrome |
+
+**Datasets.** TU Delft motion sickness dataset [3], BATON-Sample [9], comma2k19 [8].
 
 ---
 
 ## VI. Conclusion: Discussion
 
-> **TODO (team):** summarize what the prototype achieved, key results from Section IV, and lessons learned.
+We built a working loop: a QNX controller that samples, predicts, and controls three interventions per passenger in real time; a hub that collects rides and delivers models safely; and three kinds of model behind one output. The in-context model with an FT-Transformer and self-attention is the main model: it adapts to a passenger after a few rides with no training on the car and fits easily in the 10-second cycle. A model trained only on synthetic rides already carries over to real people for the link from motion to sickness.
 
-**Limitations.**
+**What we learned.**
+- **Predict what you can keep measuring.** Switching the target from a sickness score to the passenger's own reactions was the most important design decision: it turns every ride into training data.
+- **Test on the target early.** The Pi's Bluetooth was not supported on QNX, QNX parsed some decimals differently, and its timer rounds to 1 ms. We found each of these only on the board.
+- **Write shared definitions once.** Messages, BLE IDs, the feature order, and the ride-file schema live in `protocol/` and generate the C++ header; this kept four platforms in agreement as the feature list went from 77 to 52 slots.
+- **Updates can make a model worse.** On real people, half of naive updates did; a gate on held-out data is necessary.
 
-- Training labels on the synthetic data are generated by the Oman model, so those results do not show real-world accuracy.
-- The real data uses one-axis, controlled lab motion, not real multi-axis driving.
-- No visual conditions or intervention outcomes are in the data, so we validate risk estimation and triggers rather than actual symptom reduction.
+**Limitations.** The reaction results come from simulated passengers whose habits we specified; the real labels are 17 people in a lab with partly reconstructed inputs; the four in-context designs are within seed noise of each other; and the effect of the interventions on symptoms was not measured.
 
-**Future work: EV-specific mitigation.**
+**Next steps.** Collect real reaction logs and repeat the comparison of the three model kinds on them; measure whether the interventions reduce symptoms; add EV-specific motion features; and, with consent and aggregation, build a map of road segments where passengers get sick for routing and driving software.
 
-- Add EV-specific motion features such as jerk and the patterns caused by rapid torque response and regenerative braking, and refine models with real EV driving data.
-- Combine camera-based analysis of head movement and visual attention with acceleration-based prediction in a **multimodal** model.
-- Validate with real-world EV drives and passenger responses.
+**Cost.** Hardware 285,582 KRW; GPU training 70,000 KRW; Claude API at most about 5,000 KRW (fewer than 10 requests); AWS about 22 USD per month only while running.
 
 ---
 
@@ -288,10 +333,10 @@ Training runs on a development PC (Python, LightGBM). The trained model files ar
 
 | Name | Role | Responsibilities |
 |---|---|---|
-| Seunghee Kim | Back-end Developer, AI Developer | Trains the ordinal GBM risk model, evaluates it with person-level CV, deploys inference with LightGBM on QNX, integrates the tiered intervention policy |
-| Hyeokjin Lee | AI Developer, User / Customer | Defines passenger scenarios and validates requirements; preprocesses the TU Delft dataset, extracts features (RMS, MSDV), implements the Oman model and personalized sensitivity |
-| Yookyung Jung | Back-end Developer, Server Manager | IMU data acquisition, fan / display control, RF communication, runtime environment, communication reliability and fallback |
-| Junmin Lee | Front-end Developer, UI/UX Designer | Mobile app and vehicle display UI: visual motion dots, intervention status, HUD view, manual override |
+| Seunghee Kim | Development Manager, Embedded Software Developer, AI Developer | IMU integration and 100 Hz acquisition on QNX; LightGBM and in-context model inference on QNX; main model (FT-Transformer + self-attention) training and C++ evaluator; policy and tolerance; ride logger; cloud hub and sync agent; PC/QNX parity; integration and releases |
+| Hyeokjin Lee | AI Developer, Data/Simulation Engineer, User, Customer | Passenger scenarios and requirement validation; TU Delft preprocessing; features, Oman model; simulator and reaction world; label rules; few-shot gate and in-context design; evaluation |
+| Yookyung Jung | Software Developer (Back-end), RF Communication Manager | ESP32-S3 BLE bridge; UART/BLE protocol; P5 device manager and P6 communication; heartbeats, reconnection, safe off |
+| Junmin Lee | Software Developer (Front-end), UI/UX Designer | Android app (MSSQ setup, screen state, dots overlay, override, dashboard); HUD web display |
 
 ---
 
@@ -299,59 +344,46 @@ Training runs on a development PC (Python, LightGBM). The trained model files ar
 
 ```
 .
-├── README.md
-├── docs/                    # documents
-│   ├── MerMaid_Phase2_Report.tex  # final paper (LaTeX, IEEE); figures in report_figs/, PDF next to it
-│   ├── Phase2_Mermaid_proposal_261110.pdf  # Phase 2 proposal
-│   ├── ui/                  # requirements and screen definitions
-│   ├── architecture/        # SPEC.md, ARCHITECTURE.html (built by make_architecture.py)
-│   ├── controller/          # RF_MESSAGES.md, DATA_LOGGING.md (controller-side designs)
-│   └── ml/                  # DATASETS.md, REALDATA.md
-│
-├── protocol/                # the contract shared by controller, bridge, apps, ML and server
-│   ├── PROTOCOL.md          # UART frames, BLE GATT, messages, device IDs
-│   ├── messages.schema.json # JSON Schema for the messages
-│   ├── ride_schema.sql      # P7 ride file (SQLite) tables, written by the controller, read by the server
-│   ├── uuids.json           # BLE service / characteristic UUIDs
-│   ├── constants.json       # Oman, Wf, event, rest and MSSQ constants
-│   ├── trip_format.json     # columns of the 100 Hz trip.bin
-│   ├── feature_order.json   # 52 features: order, group, unit, window, monotone, enabled
-│   ├── gen_cpp.py           # JSON + SQL → controller/common/protocol_gen.hpp
-│   └── check.py             # validates the files above
-│
-├── controller/              # QNX C++ on Raspberry Pi 4: processes P1–P7
-│   ├── CMakeLists.txt       # cmake -S controller -B build (Mac and Pi)
-│   ├── common/              # portable C++: features, inference, policy, comm, ride log, calibration
-│   ├── qnx/                 # P1–P7 processes and run scripts
-│   ├── config/              # policy.json, thresholds.json, imu_mount.json
-│   ├── tools/               # featurize, policy_replay, calib_apply, verify_model, csv2bin.py
-│   ├── tests/               # unit and process tests (ctest), qnxsim (QNX message passing on Mac)
-│   └── bringup/             # hardware bring-up (MPU-6050, UART) and recordings/
-│
-├── firmware/
-│   └── bridge/              # ESP32-S3 BLE <-> UART bridge (Arduino)
-│
+├── protocol/        # contract shared by all parts: messages, BLE UUIDs, feature order (52 slots), ride schema, C++ generator
+├── controller/      # QNX C++17 on Raspberry Pi 4
+│   ├── qnx/         # processes P1-P7
+│   ├── common/      # portable logic: features, inference (LightGBM, in-context), policy, comm, ride log
+│   ├── config/      # policy.json, thresholds.json, imu_mount.json
+│   ├── bringup/     # start/stop, deploy, sync agent (P8), UART3
+│   └── tests/, tools/
+├── firmware/bridge/ # ESP32-S3 BLE <-> UART bridge (Arduino, NimBLE)
 ├── apps/
-│   ├── android/             # passenger app (Kotlin)
-│   └── hud-web/             # vehicle display, HUD and web demo of the passenger app
-│
-├── ml/                      # Python, development PC
-│   ├── oman.py, wf.py       # reference Oman model and ISO Wf filter
-│   ├── trip.py, runs.py     # trip.bin / features.bin I/O, versioned run folders (out/runs/vNNN)
-│   ├── simulator/           # synthetic trips, passengers, Oman labels -> dataset
-│   ├── realdata/            # comma2k19, BATON and MerMaid ride files -> real datasets
-│   ├── train/               # LightGBM training and policy replay
-│   ├── verify/              # Oman on TU Delft, model parity, pipeline check, TU Delft replay
-│   ├── personal/            # personal calibration (a, b per passenger)
-│   ├── tests/               # unit tests and C++ vs Python golden tests
-│   └── data/                # raw datasets and trip files, not committed (see ml/data/README.md)
-│
-└── server/                  # log server (FastAPI; SQLite or PostgreSQL, folder or S3)
-    ├── app.py, db.py, ridefile.py
-    ├── storage.py, reindex.py  # ride file storage (file:// or s3://), rebuild the index from ride files
-    ├── Dockerfile           # api image; compose.yaml and .env.example at the repo root
-    ├── tools/               # collect_logs.py: car -> server upload, calibration push
-    └── tests/
+│   ├── android/     # passenger app (Kotlin, Jetpack Compose)
+│   └── hud-web/     # vehicle display / HUD (Web Bluetooth)
+├── server/          # FastAPI log API, S3 storage, Parquet index, reaction labels
+├── ml/
+│   ├── simulator/   # synthetic rides and reaction world
+│   ├── train/       # LightGBM training
+│   ├── personal/    # few-shot gate
+│   ├── experiments/ # in-context models (context6.py, context7.py, export_ctx.py)
+│   ├── realdata/    # TU Delft, BATON, comma2k19 converters
+│   ├── verify/      # parity and pipeline checks
+│   └── runs.py
+└── docs/            # final report (LaTeX, PDF), report_figs/, blog/ (figures of this page)
 ```
 
 ---
+
+## References
+
+1. Apple Inc., "Apple announces new accessibility features, including Eye Tracking, Music Haptics, and Vocal Shortcuts," Apple Newsroom, May 2024.
+2. T. Irmak, V. Kotian, R. Happee, K. N. de Winkel, and D. M. Pool, "Amplitude and temporal dynamics of motion sickness," Frontiers in Systems Neuroscience, vol. 16, 866503, 2022.
+3. V. Kotian, T. Irmak, R. Happee, K. N. de Winkel, and D. Pool, "Amplitude and temporal dynamics of motion sickness dataset," 4TU.ResearchData, 2022, doi:10.4121/18133973.v1.
+4. V. Kotian, D. M. Pool, and R. Happee, "Personalizing motion sickness models: estimation and statistical modeling of individual-specific parameters," Frontiers in Systems Neuroscience, 2025.
+5. S. Kolachalama et al., "A deep learning framework for time series prediction of passenger motion sickness based on vehicle dynamics data," SAE Technical Paper 2025-01-8104, 2025.
+6. W. Xie, Z. Wang, Y. Jiang, C. Huang, J. Wang, and D. He, "Exploring the effects of regenerative braking and the auditory cues for alleviating motion sickness in electric vehicles," Int. J. Human-Computer Interaction, 2025.
+7. C. M. Oman, "Motion sickness: a synthesis and evaluation of the sensory conflict theory," Can. J. Physiol. Pharmacol., vol. 68, no. 2, pp. 294-303, 1990.
+8. H. Schafer, E. Santana, A. Haden, and R. Biasini, "A commute in data: the comma2k19 dataset," arXiv:1812.05752, 2018.
+9. "BATON" driving dataset (BATON-Sample), Hugging Face, CC BY-NC 4.0.
+10. J. F. Golding, "Predicting individual differences in motion sickness susceptibility by questionnaire," Personality and Individual Differences, vol. 41, no. 2, pp. 237-248, 2006.
+11. J. E. Bos, S. N. MacKinnon, and A. Patterson, "Motion sickness symptoms in a ship motion simulator: effects of inside, outside, and no view," Aviat. Space Environ. Med., vol. 76, no. 12, pp. 1111-1118, 2005.
+12. G. Ke et al., "LightGBM: a highly efficient gradient boosting decision tree," NeurIPS, 2017.
+13. Y. Gorishniy, I. Rubachev, V. Khrulkov, and A. Babenko, "Revisiting deep learning models for tabular data," NeurIPS, 2021.
+14. A. Vaswani et al., "Attention is all you need," NeurIPS, 2017.
+15. K. Cho et al., "Learning phrase representations using RNN encoder-decoder for statistical machine translation," EMNLP, 2014.
+16. ISO 2631-1:1997, Mechanical vibration and shock: evaluation of human exposure to whole-body vibration, Part 1.
