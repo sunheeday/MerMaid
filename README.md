@@ -11,7 +11,8 @@
 
 **🎬 Video presentation:**
 
-[![MerMaid Video](https://img.youtube.com/vi/j9kgHbNH6jo/0.jpg)](https://youtu.be/j9kgHbNH6jo)
+[![MerMaid Video](https://img.youtube.com/vi/A-uYIhHosXk/0.jpg)](https://youtu.be/A-uYIhHosXk)
+
 
 **💻 Tech Vlog:** https://rough-shoemaker-ef4.notion.site/MerMaid-42be87c125318192a96ad3d6c74a1d55
 
