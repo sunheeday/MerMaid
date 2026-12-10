@@ -53,8 +53,6 @@ import com.mermaid.passenger.data.By
 import com.mermaid.passenger.data.LinkState
 import com.mermaid.passenger.data.Prefs
 import com.mermaid.passenger.data.Repo
-import com.mermaid.passenger.data.SymDrive
-import com.mermaid.passenger.data.SymStore
 import com.mermaid.passenger.data.TierEvent
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -63,11 +61,11 @@ import java.util.Locale
 import kotlin.math.ceil
 
 /**
- * 대시보드: 지금 차 안 · 멀미 위험 확률(M10) · 내 멀미 점수 · 연결 · 속도(GPS) · 최근 로그.
- * 값은 모두 이 폰 메모리(Repo)와 기기 안 파일(SymStore)에서만 읽는다. 보내는 것 없음
+ * 대시보드: 지금 차 안 · 멀미 위험 확률(M10) · 연결 · 속도(GPS) · 최근 로그.
+ * 값은 모두 이 폰 메모리(Repo)에서만 읽는다. 보내는 것 없음
  */
 @Composable
-fun DashboardScreen(onBack: () -> Unit, go: (Screen) -> Unit) {
+fun DashboardScreen(go: (Screen) -> Unit) {
     val ctx = LocalContext.current
     val live by Repo.live.collectAsState()
     val st by Repo.stats.collectAsState()
@@ -76,7 +74,6 @@ fun DashboardScreen(onBack: () -> Unit, go: (Screen) -> Unit) {
     val speed by Repo.speed.collectAsState()
     val gps by Repo.gps.collectAsState()
     val log by Repo.log.collectAsState()
-    val syms by SymStore.drives.collectAsState()
     val s by Prefs.settings.collectAsState()
 
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -87,7 +84,7 @@ fun DashboardScreen(onBack: () -> Unit, go: (Screen) -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row2(Modifier.height(56.dp)) {
-            Row { Text("←", fontSize = 22.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 12.dp)); Text("대시보드", style = MaterialTheme.typography.titleLarge) }
+            Row { Text("대시보드", style = MaterialTheme.typography.titleLarge) }
             LinkChip(live.link, s.registered) { go(Screen.DIAG) }
         }
 
@@ -107,11 +104,7 @@ fun DashboardScreen(onBack: () -> Unit, go: (Screen) -> Unit) {
         SectionLabel("멀미 위험 (컨트롤러 예측)")
         MMCard { RiskPanel(risk, wall) }
 
-        // ③ 내 멀미 점수
-        SectionLabel("내 멀미 점수")
-        MMCard { SymPanel(syms, s.logConsent, drive.startedAt, wall) }
-
-        // ④ 연결
+        // ③ 연결
         SectionLabel("연결")
         MMCard {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -127,12 +120,12 @@ fun DashboardScreen(onBack: () -> Unit, go: (Screen) -> Unit) {
             }
         }
 
-        // ⑤ 속도 (GPS)
+        // ④ 속도 (GPS)
         SectionLabel("속도 (GPS)")
         MMCard { SpeedPanel(speed, gps.spd, gps.running, now - gps.lastAt, gps.state, wall) }
         GpsCard(gps, now)
 
-        // ⑥ 최근 로그
+        // ⑤ 최근 로그
         SectionLabel("최근 로그")
         MMCard {
             if (log.isEmpty()) Muted("아직 로그가 없어요")
@@ -146,7 +139,7 @@ fun DashboardScreen(onBack: () -> Unit, go: (Screen) -> Unit) {
                 SmallButton("로그 복사", Modifier.weight(1f)) { copyLog(ctx) }
             }
         }
-        Muted("대시보드 값은 이 폰에만 있어요. 위험 확률·속도는 최근 30분, 멀미 점수는 최근 10주행을 보여 줘요.")
+        Muted("대시보드 값은 이 폰에만 있어요. 위험 확률·속도는 최근 30분을 보여 줘요.")
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -223,57 +216,7 @@ private fun RiskPanel(risk: List<com.mermaid.passenger.data.RiskPoint>, wall: Lo
     Legend(RISK_LINES.map { it.second to "멀미 ${it.third}" })
 }
 
-// ───────── ③ 내 멀미 점수
-
-@Composable
-private fun SymPanel(drives: List<SymDrive>, consent: Boolean, currentStart: Long, wall: Long) {
-    var pick by remember { mutableStateOf<Long?>(null) }
-    var confirm by remember { mutableStateOf(false) }
-    val sel = drives.firstOrNull { it.start == pick } ?: drives.lastOrNull()
-    if (!consent) { Muted("주행 기록 수집 동의가 꺼져 있어 새 점수는 저장하지 않아요."); Spacer(Modifier.height(6.dp)) }
-    if (sel == null) {
-        Muted("아직 기록이 없어요. 홈의 \"지금 멀미 정도\"에서 숫자를 누르면 여기에 쌓여요.")
-        return
-    }
-    val isNow = sel.start == currentStart
-    Row2 {
-        Text((if (isNow) "이번 주행 · " else "") + dayHm(sel.start), style = MaterialTheme.typography.titleMedium)
-        Muted("${sel.points.size}회 · 최고 ${sel.max ?: "-"}")
-    }
-    Spacer(Modifier.height(8.dp))
-    val first = sel.points.first().at
-    val end = maxOf(sel.points.last().at, if (isNow) wall else 0L, first + 10 * 60_000L)
-    TimeChart(
-        series = listOf(MM.Brand to sel.points.map { it.at to it.misc.toFloat() }),
-        from = minOf(sel.start.takeIf { it > 0 } ?: first, first), to = end, yMax = 10f,
-        yTicks = listOf(0f to "0", 5f to "5", 10f to "10"),
-        xLabels = listOf(hm(minOf(sel.start.takeIf { it > 0 } ?: first, first)), "", hm(end)),
-        gapMs = Long.MAX_VALUE, dots = true,
-    )
-    if (drives.size > 1) {
-        Spacer(Modifier.height(10.dp))
-        Text("최근 주행", style = MaterialTheme.typography.titleMedium)
-        drives.asReversed().take(5).forEach { d ->
-            val on = d.start == sel.start
-            Row2(Modifier.clip(RoundedCornerShape(10.dp)).background(if (on) MM.Brand.copy(alpha = 0.08f) else Color.Transparent)
-                .clickable { pick = d.start }.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                Text(dayHm(d.start), fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
-                Muted("${d.points.size}회 · 최고 ${d.max ?: "-"} · 평균 ${d.avg?.let { String.format(Locale.US, "%.1f", it) } ?: "-"}")
-            }
-        }
-    }
-    Text("기록 지우기", Modifier.clickable { confirm = true }.padding(vertical = 8.dp), color = MM.Brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("멀미 점수 기록을 지울까요?") },
-        text = { Text("이 폰에 저장된 최근 주행의 점수 기록을 지워요. 이미 차량 컨트롤러에 보낸 기록은 그대로예요.") },
-        confirmButton = { TextButton({ SymStore.clear(); pick = null; confirm = false }) { Text("지우기", color = MM.Brand) } },
-        dismissButton = { TextButton({ confirm = false }) { Text("취소") } },
-    )
-}
-
-// ───────── ⑤ 속도
+// ───────── ④ 속도
 
 @Composable
 private fun SpeedPanel(speed: List<com.mermaid.passenger.data.SpeedPoint>, spd: Double?, running: Boolean, ageMs: Long, state: String, wall: Long) {
