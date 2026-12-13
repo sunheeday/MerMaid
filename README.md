@@ -16,7 +16,7 @@
 
 **💻 Tech Vlog:** https://rough-shoemaker-ef4.notion.site/MerMaid-42be87c125318192a96ad3d6c74a1d55
 
-**📄 Final report (IEEE, LaTeX):** [docs/MerMaid_Final_Report_1209.pdf](docs/MerMaid_Final_Report_1209.pdf) ([source](docs/MerMaid_Final_Report_1209.tex))
+**📄 Final report (IEEE, LaTeX):** [docs/MerMaid_Final_Report_1213.pdf](docs/MerMaid_Final_Report_1213.pdf) ([source](docs/MerMaid_Final_Report_1213.tex))
 
 ---
 
@@ -112,7 +112,7 @@ For the risk model, the label is whether the highest MISC within the next five m
 
 ### A. System Architecture
 
-![System architecture](docs/blog/fig_system_architecture_1209.png)
+![System architecture](docs/blog/fig_system_architecture_1213.png)
 
 The system has four areas. The **car** holds the IMU (MPU-6050), the QNX controller on the Raspberry Pi 4, and an ESP32-S3 BLE bridge (the QNX board support package does not support the Pi's onboard Bluetooth). The **passenger devices** are an Android app (dots over any app, manual switches) and a web HUD that shows airflow and the ambient glow. The **hub** is one Amazon S3 bucket. The **training side** is one EC2 instance with a FastAPI log server and the weekly batch, plus a rented GPU (Nebius, one NVIDIA B300) for the in-context model. The car and the training side meet only at the hub: ride logs go up and model releases come down, both started by the car between rides.
 

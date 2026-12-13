@@ -1139,7 +1139,7 @@ This section gives the design of the whole system and its implementation: how it
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=\textwidth]{report_figs/system_architecture_1209.png}
+\includegraphics[width=\textwidth]{report_figs/system_architecture_1213.png}
 \caption{\label{fig:arch}System architecture. In the vehicle, the IMU is read over I$^2$C by the QNX controller on the Raspberry Pi 4, which runs feature engineering, inference, device control, and the SQLite ride log; the passenger's phone and the HUD (Kotlin, Jetpack Compose) are connected over Bluetooth LE. On the AWS hub, the vehicle uploads ride logs in batches to S3 and polls S3 for models; on the EC2 instance, FastAPI loads the logs into training, where the in-context model (feature encoder and context model, PyTorch on a Nebius B300 GPU) and the few-shot model (LightGBM and the gate) are trained and their releases uploaded to S3. Offline, the Python simulator generates the synthetic data of the base models from the specification produced with the Claude API.}
 \end{figure*}
 
@@ -1428,6 +1428,33 @@ The training side works in two phases. In the first, done once, the base models 
 
 Table~\ref{tab:data} lists the datasets with their sizes and with the split into training, validation, and test data. One row of every dataset is one passenger in one 10-second cycle, with the 52 slots of the feature list. All splits are by person (and, for the fleet, by vehicle), so no passenger of a validation or test set contributes a row to training.
 
+Table~\ref{tab:datashape} adds the stored shape of each dataset file: the number of rows and the feature and label columns. The synthetic MISC worlds and the two real-drive sets are stored with all 52 slots, of which the three disabled ones are empty. The reaction world and the fleet are stored with the 66 columns of an experimental feature list, from which the models read the 49 enabled features of version 5, and the TU Delft rows are stored with these 49 features only. Next to the features, the synthetic and real-drive files keep the identifiers of the ride, the trip, and the person, and the TU Delft file keeps the participant. In the reaction world, the 340 training persons give 1,026,238 rows and the 60 validation persons give 183,273 rows. BATON-Sample (34 drives, 19.1 hours) and comma2k19 (19 drives, 2.9 hours) contain no sickness labels; each drive is replayed with four simulated passengers, so their label columns come from the simulator and are not used for training.
+
+\begin{table}[!t]
+\caption{\label{tab:datashape}Datasets: Rows and Columns of the Stored Files}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{70pt}|>{\raggedleft\arraybackslash}p{34pt}|>{\raggedright\arraybackslash}p{40pt}|>{\raggedright\arraybackslash}p{74pt}|}
+\hline
+\textbf{Dataset (run)} & \textbf{Rows} & \textbf{Feature columns} & \textbf{Label columns}\\
+\hline
+Synthetic MISC world (v017) & 286,788 & 52 & 5: MISC $\geq k$, $k=2..6$\\
+\hline
+Synthetic MISC world (dataset v021, used by model run v022) & 288,320 & 52 & 5: MISC $\geq k$, $k=2..6$\\
+\hline
+Synthetic reaction world, base (v028) & 1,209,511 & 66 stored, 49 read & 3 reactions (fan, ambient, dots) with 3 weights; 5 MISC\\
+\hline
+Synthetic fleet (v028) & 357,276 & 66 stored, 49 read & 3 reactions with 3 weights; 5 MISC\\
+\hline
+TU Delft motion sickness dataset [7] & 19,494 & 49 & 1: highest MISC in the next 5 minutes\\
+\hline
+BATON-Sample [24] (v019) & 23,348 & 52 & 5: MISC $\geq k$ of simulated passengers\\
+\hline
+comma2k19 [23] (v020) & 1,788 & 52 & 5: MISC $\geq k$ of simulated passengers\\
+\hline
+\end{tabular}
+\end{table}
 
 
 \emph{Why synthetic data, and what they can show.} No public dataset records when passengers would have turned an intervention on, so the reaction labels exist only in the simulator until vehicles upload logs. The habits of the simulated passengers were specified by the team with Claude; they are assumptions, not measurements. The synthetic results therefore show that each mechanism works and how the designs compare, but not real-world accuracy, and the TU Delft data are the only real labels. Even there, only the fore-aft acceleration was measured; the other sensor features are reconstructed by a virtual drive, so the TU Delft results check the link from motion to sickness rather than the full feature set.
@@ -1450,6 +1477,34 @@ In-context (main), \texttt{ctx\_attn}, run v032 & Stage 1: FT-Transformer, 32-di
 Few-shot, \texttt{gbm3}, base run v034 & One LightGBM booster, 49 features + device index, monotone constraints on 7 features; per-vehicle candidates A--E and the gate & 600,000 rows of v028, 300 trees; held-out ROC 0.718 / 0.688 / 0.657\\
 \hline
 Zero-shot, \texttt{misc5}, run v018 & Five LightGBM classifiers of $P(\mathrm{MISC}\geq k)$, $k=2..6$, made monotone in $k$ & Synthetic MISC world v017 with group dropout\\
+\hline
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:modelio} adds the input and output dimensions of each model, read from the released model files, together with the alternatives that are compared in Section~\ref{sec:eval}. All context models store a past reaction as the same 36-value token and return three probabilities. \texttt{gbm3} returns one probability per call and is evaluated once per device, and \texttt{misc5} reads all 52 slots, in which the three disabled features are always missing.
+
+\begin{table}[!t]
+\caption{\label{tab:modelio}Input and Output Dimensions of the Models}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{52pt}|>{\raggedright\arraybackslash}p{62pt}|>{\raggedright\arraybackslash}p{60pt}|>{\raggedright\arraybackslash}p{42pt}|}
+\hline
+\textbf{Model (run)} & \textbf{Input} & \textbf{Inside} & \textbf{Output}\\
+\hline
+\texttt{ctx\_attn} (v032), stage 1 & 49 features & FT-Transformer: 50 tokens of 32 (49 features + class token), 2 layers, 4 heads & 32: summary $e$\\
+\hline
+\texttt{ctx\_attn} (v032), stage 2 & $e$ (32) and 128 tokens of 36 & Self-attention: 64-dim, 2 layers, 4 heads & 3: P(on) for fan, ambient, dots\\
+\hline
+\texttt{gbm3} (v034) & 50: 49 features + device index & One LightGBM booster, 300 trees & 1 per call; 3 calls per passenger\\
+\hline
+\texttt{misc5} (v018) & 52 slots & Five LightGBM boosters, 100 to 204 trees & 5: $P(\mathrm{MISC}\geq k)$, $k=2..6$\\
+\hline
+\texttt{ctx\_gru} (v029) & 49 features + 49 presence flags; 128 tokens of 36 & MLP $98\rightarrow128\rightarrow64\rightarrow32$; GRU, 64-dim & 3: P(on) per device\\
+\hline
+\texttt{ctx\_attn} with MLP (v030) & Same as \texttt{ctx\_gru} & MLP $98\rightarrow128\rightarrow64\rightarrow32$; self-attention, 64-dim, 4 heads & 3: P(on) per device\\
+\hline
+\texttt{ctx\_xattn} (v031) & Same as \texttt{ctx\_gru} & MLP $98\rightarrow128\rightarrow64\rightarrow32$; cross-attention, 64-dim, 4 heads & 3: P(on) per device\\
 \hline
 \end{tabular}
 \end{table}
